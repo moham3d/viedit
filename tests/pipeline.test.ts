@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  classifySpeechSegments,
   mergeOverlappingSegments,
   parseFps,
   parseSilenceDetectOutput,
@@ -11,7 +14,7 @@ import {
   buildVfxOverlayHtml,
 } from "../src/hyperframes.js";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
-import { resolveProjectPaths } from "../src/project.js";
+import { resolveProjectPaths, saveEditPlan } from "../src/project.js";
 import { computeTotalFrames } from "../src/remotion/Root.js";
 import { EditPlanSchema } from "../src/types.js";
 
@@ -147,5 +150,38 @@ describe("Viedit core pipeline", () => {
     expect(joined).toContain("unboxed");
     expect(joined).toContain("rgb-glitch");
     expect(joined).toContain("holo-pixel");
+  });
+
+  it("classifies short fragments and marks the last take in each retake cluster", () => {
+    const classified = classifySpeechSegments([
+      { startSec: 26.7, endSec: 30.5 }, // reading take
+      { startSec: 31.2, endSec: 31.6 }, // 0.4s cue fragment
+      { startSec: 32.5, endSec: 33.9 }, // rehearsal (gap 2.0s from 30.5)
+      { startSec: 35.8, endSec: 39.1 }, // final acted take in cluster 1
+      { startSec: 52.5, endSec: 54.8 }, // cluster 2
+    ]);
+    expect(classified[0].usable).toBe(true);
+    expect(classified[0].isLastInCluster).toBe(false);
+    expect(classified[1].usable).toBe(false);
+    expect(classified[1].skipReason).toBe("short_fragment");
+    expect(classified[3].isLastInCluster).toBe(true);
+    expect(classified[4].isLastInCluster).toBe(true);
+  });
+
+  it("blocks saveEditPlan when strict verification is requested without acting confirmation", async () => {
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "viedit-strict-"));
+    try {
+      await expect(
+        saveEditPlan(
+          tmpDir,
+          {
+            cuts: [{ clip: "missing.mp4", startSec: 1.0, endSec: 1.4 }],
+          },
+          { strict: true }
+        )
+      ).rejects.toThrow(/Strict cut verification blocked saveEditPlan/);
+    } finally {
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    }
   });
 });

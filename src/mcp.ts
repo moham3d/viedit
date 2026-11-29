@@ -13,9 +13,10 @@ import {
   prepareHybridPack,
   prepareProject,
   saveEditPlan,
+  verifyProjectCuts,
 } from "./project.js";
 import { renderProject } from "./render.js";
-import { EditPlanSchema } from "./types.js";
+import { EditPlanSchema, TakeCutSchema } from "./types.js";
 
 const STICKMAN_ICON_VALUES = [
   "bottle",
@@ -47,7 +48,7 @@ export function createVieditMcpServer(): McpServer {
     },
     {
       instructions:
-        "When editing a video with viedit, after prepare_project or prepare_hybrid_pack, run a concise one-shot Q&A with the creator (using ask_question or a single grouped message) covering hook position, overlay framing (boxed vs unboxed), visual/B-roll shader FX (rgb-glitch, holo-pixel, stickman, standard, or none), caption font/animation, color preset, SFX on hooks/B-rolls, and any extra callouts before calling save_edit_plan and render_video.",
+        "When editing a video with viedit: (1) After prepare_hybrid_pack, visually inspect the [START | ZOOM | END] contactSheets and prefer final takes in each retake cluster (* / isLastInCluster) — strictly reject any segment where the actor is holding a phone, looking down at a script/notes, rehearsing, or off-camera. (2) Run a concise one-shot Q&A with the creator covering hook position, overlay framing (boxed vs unboxed), visual/B-roll shader FX (rgb-glitch, holo-pixel, stickman, standard, or none), caption font/animation, color preset, SFX, and extra callouts. (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
     }
   );
 
@@ -266,8 +267,23 @@ export function createVieditMcpServer(): McpServer {
   );
 
   server.tool(
+    "verify_cuts",
+    "Extract zoomed [START | ZOOM | END] frames into work/thumbs/verify_cuts.jpg and run strict duration, off-camera, and multi-take cluster checks on proposed cuts.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      cuts: z.array(TakeCutSchema).min(1).describe("Proposed timeline cuts to verify"),
+    },
+    async ({ projectDir, cuts }) => {
+      const report = await verifyProjectCuts(projectDir, cuts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(report, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
     "save_edit_plan",
-    "Validate and save an EditPlan JSON to work/edit_plan.json.",
+    "Validate, strictly verify acting cuts (requires performanceConfirmed: true or cutsVerified: true when raw clips exist), and save EditPlan JSON to work/edit_plan.json.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       plan: EditPlanSchema.describe("Validated EditPlan object"),

@@ -35,6 +35,9 @@ export const TakeCutSchema = z.object({
   endSec: z.number().positive(),
   volume: z.number().min(0).max(2).default(1),
   speed: z.number().min(0.25).max(4).default(1),
+  performanceConfirmed: z.boolean().optional(),
+  allowShortFragment: z.boolean().optional(),
+  allowOffCamera: z.boolean().optional(),
 });
 
 export type TakeCut = z.infer<typeof TakeCutSchema>;
@@ -120,13 +123,46 @@ export const EditPlanSchema = z.object({
   sfx: z.array(SfxEventSchema).default([]),
   autoSfx: AutoSfxSchema.optional(),
   qrUrl: z.string().url().optional(),
+  cutsVerified: z.boolean().optional(),
 });
 
 export type EditPlan = z.infer<typeof EditPlanSchema>;
 
+export type TakeSkipReason =
+  | "short_fragment"
+  | "no_subject"
+  | "head_down_or_reading";
+
 export interface SpeechSegment {
   startSec: number;
   endSec: number;
+  durationSec?: number;
+  usable?: boolean;
+  skipReason?: TakeSkipReason;
+  subjectScore?: number;
+  upperFaceScore?: number;
+  isLastInCluster?: boolean;
+}
+
+export interface CutVerificationItem {
+  index: number;
+  clip: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  ok: boolean;
+  errors: string[];
+  warnings: string[];
+  minSubjectScore: number;
+  minUpperFaceScore: number;
+}
+
+export interface CutVerificationReport {
+  ok: boolean;
+  verifySheetPath: string | null;
+  errors: string[];
+  warnings: string[];
+  cuts: CutVerificationItem[];
 }
 
 export interface ClipMetadata {

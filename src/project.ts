@@ -1,12 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  classifySpeechSegments,
   concatMp3Segments,
   detectSafeHookPlacement,
   detectSpeechSegments,
   extractAudioSegmentMp3,
+  extractCutVerificationSheet,
   extractSpeechContactSheets,
   extractThumbnail,
+  inspectFrameSubject,
+  MIN_SUBSTANTIVE_TAKE_SEC,
   normalizeClipAudio,
   probeMedia,
   type HookPlacementSuggestion,
@@ -15,10 +19,13 @@ import {
   EditPlanSchema,
   type BrollAsset,
   type ClipMetadata,
+  type CutVerificationItem,
+  type CutVerificationReport,
   type EditPlan,
   type HybridPackReport,
   type ProjectPaths,
   type ProjectPrepReport,
+  type TakeCut,
 } from "./types.js";
 
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi"]);
@@ -106,9 +113,10 @@ export async function prepareProject(
 
   for (const clipPath of clipFiles) {
     const probe = await probeMedia(clipPath);
-    const speechSegments = probe.hasAudio
+    const rawSegments = probe.hasAudio
       ? await detectSpeechSegments(clipPath, probe.durationSec)
       : [{ startSec: 0, endSec: probe.durationSec }];
+    const speechSegments = classifySpeechSegments(rawSegments);
 
     for (const seg of speechSegments) {
       totalSpeechSec += Math.max(0, seg.endSec - seg.startSec);
@@ -181,6 +189,39 @@ export async function prepareHybridPack(
     thumbnails.push(thumbPath);
 
     if (clip.speechSegments.length > 0) {
+      for (const seg of clip.speechSegments) {
+        if (seg.usable === false) continue;
+        const mid = (seg.startSec + seg.endSec) / 2;
+        const metrics = await inspectFrameSubject(clip.path, mid);
+        seg.subjectScore = metrics.subjectScore;
+        seg.upperFaceScore = metrics.upperCenterScore;
+        if (metrics.isOffCamera) {
+          seg.usable = false;
+          seg.skipReason = "no_subject";
+        } else if (metrics.headDownRisk) {
+          seg.usable = false;
+          seg.skipReason = "head_down_or_reading";
+        }
+      }
+
+      // Recompute cluster endings only across usable acting candidates
+      const usableIdxs = clip.speechSegments
+        .map((s, idx) => (s.usable !== false ? idx : -1))
+        .filter((idx) => idx >= 0);
+      for (const s of clip.speechSegments) {
+        s.isLastInCluster = false;
+      }
+      for (let i = 0; i < usableIdxs.length; i++) {
+        const curr = usableIdxs[i];
+        const next = usableIdxs[i + 1];
+        if (
+          next === undefined ||
+          clip.speechSegments[next].startSec - clip.speechSegments[curr].endSec > 2.25
+        ) {
+          clip.speechSegments[curr].isLastInCluster = true;
+        }
+      }
+
       const sheets = await extractSpeechContactSheets(
         clip.path,
         clip.speechSegments,
@@ -191,7 +232,8 @@ export async function prepareHybridPack(
     }
 
     if (!hookPlacement) {
-      const hookTime = clip.speechSegments[0]?.startSec ?? midpoint;
+      const firstUsable = clip.speechSegments.find((s) => s.usable !== false);
+      const hookTime = firstUsable?.startSec ?? clip.speechSegments[0]?.startSec ?? midpoint;
       hookPlacement = await detectSafeHookPlacement(clip.path, hookTime);
     }
 
@@ -210,6 +252,12 @@ export async function prepareHybridPack(
   }
   await fs.promises.rm(tempAudioDir, { recursive: true, force: true });
 
+  await fs.promises.writeFile(
+    paths.prepJsonPath,
+    JSON.stringify(prep, null, 2),
+    "utf8"
+  );
+
   return {
     prep,
     hybridAudioPath: paths.hybridAudioPath,
@@ -219,21 +267,192 @@ export async function prepareHybridPack(
   };
 }
 
+function resolveCutClipFile(clipRef: string, paths: ProjectPaths): string | null {
+  if (path.isAbsolute(clipRef) && fs.existsSync(clipRef)) return clipRef;
+  const inClips = path.join(paths.clipsDir, clipRef);
+  if (fs.existsSync(inClips)) return inClips;
+  const inRoot = path.join(paths.rootDir, clipRef);
+  if (fs.existsSync(inRoot)) return inRoot;
+  return null;
+}
+
+/**
+ * Inspect every planned cut across 3 points (start, mid, end), verify duration
+ * and on-camera subject presence, warn on multi-take earlier-cluster segments,
+ * and render work/thumbs/verify_cuts.jpg with zoomed upper-body frames.
+ */
+export async function verifyProjectCuts(
+  projectDir: string,
+  cuts: TakeCut[]
+): Promise<CutVerificationReport> {
+  const paths = resolveProjectPaths(projectDir);
+  let prep: ProjectPrepReport | null = null;
+  if (fs.existsSync(paths.prepJsonPath)) {
+    try {
+      prep = JSON.parse(
+        await fs.promises.readFile(paths.prepJsonPath, "utf8")
+      ) as ProjectPrepReport;
+    } catch {
+      prep = null;
+    }
+  }
+
+  const resolvedRows: Array<{ clipPath: string; startSec: number; endSec: number }> = [];
+  const itemResults: CutVerificationItem[] = [];
+  const allErrors: string[] = [];
+  const allWarnings: string[] = [];
+
+  for (let i = 0; i < cuts.length; i++) {
+    const cut = cuts[i];
+    const durationSec = Number(Math.max(0, cut.endSec - cut.startSec).toFixed(3));
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    let minSubjectScore = 1;
+    let minUpperFaceScore = 1;
+
+    if (cut.endSec <= cut.startSec) {
+      errors.push(`Cut #${i + 1}: endSec (${cut.endSec}) must exceed startSec (${cut.startSec}).`);
+    } else if (durationSec < MIN_SUBSTANTIVE_TAKE_SEC && !cut.allowShortFragment) {
+      errors.push(
+        `Cut #${i + 1} (${durationSec}s) is shorter than ${MIN_SUBSTANTIVE_TAKE_SEC}s (likely a stumble/cue). Set allowShortFragment: true if intentional.`
+      );
+    }
+
+    const clipPath = resolveCutClipFile(cut.clip, paths);
+    if (!clipPath) {
+      errors.push(`Cut #${i + 1}: clip "${cut.clip}" not found in clips/ or project root.`);
+    } else {
+      resolvedRows.push({ clipPath, startSec: cut.startSec, endSec: cut.endSec });
+      const pad = Math.min(0.15, Math.max(0.05, durationSec * 0.15));
+      const sampleTimes = [
+        cut.startSec + pad,
+        (cut.startSec + cut.endSec) / 2,
+        Math.max(cut.startSec + pad, cut.endSec - pad),
+      ];
+      for (const t of sampleTimes) {
+        const m = await inspectFrameSubject(clipPath, t);
+        minSubjectScore = Math.min(minSubjectScore, m.subjectScore);
+        minUpperFaceScore = Math.min(minUpperFaceScore, m.upperCenterScore);
+        if (m.isOffCamera && !cut.allowOffCamera) {
+          errors.push(
+            `Cut #${i + 1} has no visible speaker at ${t.toFixed(2)}s (subjectScore=${m.subjectScore}). Set allowOffCamera: true if intentional.`
+          );
+          break;
+        }
+        if (m.headDownRisk) {
+          const msg = `Cut #${i + 1} at ${t.toFixed(2)}s shows lowered head / reading posture risk (upper=${m.upperCenterScore}, mid=${m.midCenterScore}).`;
+          if (!cut.performanceConfirmed) {
+            errors.push(`${msg} Visually verify in verify_cuts.jpg and confirm performanceConfirmed: true only if actually acting.`);
+          } else {
+            warnings.push(msg);
+          }
+          break;
+        }
+      }
+    }
+
+    if (prep) {
+      const clipPrep = prep.clips.find(
+        (c) => c.filename === path.basename(cut.clip) || c.path === cut.clip
+      );
+      if (clipPrep) {
+        const segments = clipPrep.speechSegments.some(
+          (s) => s.isLastInCluster === undefined
+        )
+          ? classifySpeechSegments(clipPrep.speechSegments)
+          : clipPrep.speechSegments;
+        const overlapping = segments.filter(
+          (s) => Math.min(cut.endSec, s.endSec) > Math.max(cut.startSec, s.startSec)
+        );
+        if (overlapping.some((s) => s.skipReason === "head_down_or_reading") && !cut.performanceConfirmed) {
+          errors.push(
+            `Cut #${i + 1} overlaps a segment flagged as head_down_or_reading in prep.json.`
+          );
+        }
+        if (
+          overlapping.length > 0 &&
+          overlapping.every((s) => s.usable !== false && s.isLastInCluster === false)
+        ) {
+          warnings.push(
+            `Cut #${i + 1} (${cut.startSec.toFixed(1)}-${cut.endSec.toFixed(1)}s) is an earlier take in a multi-take cluster (often phone/script reading before the final acted take). Confirm in verify_cuts.jpg.`
+          );
+        }
+      }
+    }
+
+    allErrors.push(...errors);
+    allWarnings.push(...warnings);
+    itemResults.push({
+      index: i + 1,
+      clip: cut.clip,
+      startSec: cut.startSec,
+      endSec: cut.endSec,
+      durationSec,
+      ok: errors.length === 0,
+      errors,
+      warnings,
+      minSubjectScore: Number(minSubjectScore.toFixed(4)),
+      minUpperFaceScore: Number(minUpperFaceScore.toFixed(4)),
+    });
+  }
+
+  const verifySheetPath =
+    resolvedRows.length > 0
+      ? await extractCutVerificationSheet(
+          resolvedRows,
+          path.join(paths.thumbsDir, "verify_cuts.jpg")
+        )
+      : null;
+
+  return {
+    ok: allErrors.length === 0,
+    verifySheetPath,
+    errors: allErrors,
+    warnings: allWarnings,
+    cuts: itemResults,
+  };
+}
+
 export async function saveEditPlan(
   projectDir: string,
-  rawPlan: unknown
-): Promise<{ editPlanPath: string; plan: EditPlan }> {
+  rawPlan: unknown,
+  options?: { strict?: boolean }
+): Promise<{ editPlanPath: string; plan: EditPlan; verification?: CutVerificationReport }> {
   const paths = resolveProjectPaths(projectDir);
   await fs.promises.mkdir(paths.workDir, { recursive: true });
 
   const plan = EditPlanSchema.parse(rawPlan);
+  const rawClips = await discoverRawClips(paths);
+  const shouldVerify = options?.strict ?? rawClips.length > 0;
+
+  let verification: CutVerificationReport | undefined;
+  if (shouldVerify) {
+    verification = await verifyProjectCuts(projectDir, plan.cuts);
+    const unconfirmed = plan.cuts
+      .map((c, idx) => (!plan.cutsVerified && !c.performanceConfirmed ? idx + 1 : null))
+      .filter((n): n is number => n !== null);
+
+    if (!verification.ok || unconfirmed.length > 0) {
+      const reasons: string[] = [...verification.errors];
+      if (unconfirmed.length > 0) {
+        reasons.push(
+          `Acting verification missing for cut(s) #${unconfirmed.join(", #")}: visually inspect ${verification.verifySheetPath ?? "work/thumbs/verify_cuts.jpg"} (zoomed upper-body START | ZOOM | END) to confirm the actor is performing on-camera with eye contact (NOT holding a phone, reading a script, or rehearsing), then set performanceConfirmed: true on each verified cut or cutsVerified: true on the plan.`
+        );
+      }
+      if (verification.warnings.length > 0) {
+        reasons.push(`Warnings: ${verification.warnings.join(" | ")}`);
+      }
+      throw new Error(`Strict cut verification blocked saveEditPlan:\n- ${reasons.join("\n- ")}`);
+    }
+  }
+
   await fs.promises.writeFile(
     paths.editPlanPath,
     JSON.stringify(plan, null, 2),
     "utf8"
   );
 
-  return { editPlanPath: paths.editPlanPath, plan };
+  return { editPlanPath: paths.editPlanPath, plan, verification };
 }
 
 export async function loadEditPlan(projectDir: string): Promise<EditPlan> {

@@ -75,8 +75,17 @@ Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` 
 npx viedit vfx-overlay "./my-video" vfx_hook --title "Key Insight" --effect "holo-pixel" --style "unboxed" --icon "spark"
 ```
 
+### `verify-cuts <projectDir> <planJsonPath>`
+Extract zoomed `[START | ZOOM | END]` verification frames into `work/thumbs/verify_cuts.jpg` and check cuts for short fragments, off-camera framing, and earlier multi-take cluster overlaps.
+
+```bash
+npx viedit verify-cuts "./my-video" "./plan.json"
+```
+
 ### `apply-plan <projectDir> <planJsonPath>`
-Validate and save an `EditPlan` JSON file into `work/edit_plan.json`.
+Validate, strictly verify acting cuts, and save an `EditPlan` JSON file into `work/edit_plan.json`.
+
+- `--skip-verify` — Bypass strict cut verification (default: `false`)
 
 ```bash
 npx viedit apply-plan "./my-video" "./plan.json"

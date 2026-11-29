@@ -306,20 +306,22 @@ export interface HookPlacementSuggestion {
   bottomSubjectScore: number;
 }
 
-/**
- * Sample a 108x192 RGB frame and compare skin-tone + edge density in the top band
- * (6%-28%) vs the lower-third band above captions (60%-78%) to avoid covering faces.
- */
-export async function detectSafeHookPlacement(
-  inputPath: string,
-  timeSec: number
-): Promise<HookPlacementSuggestion> {
-  const w = 108;
-  const h = 192;
-  const expectedBytes = w * h * 3;
-  const ffmpeg = resolveFfmpegPath();
+export interface FrameSubjectMetrics {
+  upperCenterScore: number;
+  midCenterScore: number;
+  subjectScore: number;
+  isOffCamera: boolean;
+  headDownRisk: boolean;
+}
 
-  const buf = await new Promise<Buffer>((resolve, reject) => {
+async function sampleRgbFrame(
+  inputPath: string,
+  timeSec: number,
+  w = 108,
+  h = 192
+): Promise<Buffer> {
+  const ffmpeg = resolveFfmpegPath();
+  return new Promise<Buffer>((resolve, reject) => {
     const child = spawn(
       ffmpeg,
       [
@@ -345,8 +347,57 @@ export async function detectSafeHookPlacement(
     child.on("error", reject);
     child.on("close", () => resolve(Buffer.concat(chunks)));
   });
+}
 
-  if (buf.length < expectedBytes) {
+function scoreRgbBand(
+  buf: Buffer,
+  w: number,
+  yStart: number,
+  yEnd: number,
+  xStart = 21,
+  xEnd = 87
+): number {
+  let score = 0;
+  let count = 0;
+  for (let y = yStart; y < yEnd; y++) {
+    for (let x = xStart; x < xEnd; x++) {
+      const idx = (y * w + x) * 3;
+      const r = buf[idx];
+      const g = buf[idx + 1];
+      const b = buf[idx + 2];
+      const isSkin =
+        r > 95 &&
+        g > 40 &&
+        b > 20 &&
+        Math.max(r, g, b) - Math.min(r, g, b) > 15 &&
+        Math.abs(r - g) > 15 &&
+        r > g &&
+        r > b;
+      const nextIdx = (y * w + Math.min(w - 1, x + 1)) * 3;
+      const edge =
+        Math.abs(r - buf[nextIdx]) +
+        Math.abs(g - buf[nextIdx + 1]) +
+        Math.abs(b - buf[nextIdx + 2]);
+      score += (isSkin ? 2.5 : 0) + Math.min(1, edge / 90) * 0.6;
+      count++;
+    }
+  }
+  return count > 0 ? +(score / count).toFixed(4) : 0;
+}
+
+/**
+ * Sample a 108x192 RGB frame and compare skin-tone + edge density in the top band
+ * (6%-28%) vs the lower-third band above captions (60%-78%) to avoid covering faces.
+ */
+export async function detectSafeHookPlacement(
+  inputPath: string,
+  timeSec: number
+): Promise<HookPlacementSuggestion> {
+  const w = 108;
+  const h = 192;
+  const buf = await sampleRgbFrame(inputPath, timeSec, w, h);
+
+  if (buf.length < w * h * 3) {
     return {
       recommendedPlacement: "bottom-above-captions",
       topSubjectScore: 0,
@@ -354,37 +405,8 @@ export async function detectSafeHookPlacement(
     };
   }
 
-  const scoreBand = (yStart: number, yEnd: number): number => {
-    let score = 0;
-    let count = 0;
-    for (let y = yStart; y < yEnd; y++) {
-      for (let x = 21; x < 87; x++) {
-        const idx = (y * w + x) * 3;
-        const r = buf[idx];
-        const g = buf[idx + 1];
-        const b = buf[idx + 2];
-        const isSkin =
-          r > 95 &&
-          g > 40 &&
-          b > 20 &&
-          Math.max(r, g, b) - Math.min(r, g, b) > 15 &&
-          Math.abs(r - g) > 15 &&
-          r > g &&
-          r > b;
-        const nextIdx = (y * w + Math.min(w - 1, x + 1)) * 3;
-        const edge =
-          Math.abs(r - buf[nextIdx]) +
-          Math.abs(g - buf[nextIdx + 1]) +
-          Math.abs(b - buf[nextIdx + 2]);
-        score += (isSkin ? 2.5 : 0) + Math.min(1, edge / 90) * 0.6;
-        count++;
-      }
-    }
-    return count > 0 ? +(score / count).toFixed(4) : 0;
-  };
-
-  const topSubjectScore = scoreBand(12, 54);
-  const bottomSubjectScore = scoreBand(115, 150);
+  const topSubjectScore = scoreRgbBand(buf, w, 12, 54);
+  const bottomSubjectScore = scoreRgbBand(buf, w, 115, 150);
   const recommendedPlacement =
     topSubjectScore >= bottomSubjectScore * 0.95
       ? "bottom-above-captions"
@@ -394,8 +416,187 @@ export async function detectSafeHookPlacement(
 }
 
 /**
- * Render 4x4 timestamped contact sheets (1 midpoint frame per speechSegment)
- * so multimodal AI planners can visually reject off-camera / phone-reading takes.
+ * Evaluate whether a speaker is visible on-camera and upright at the given timestamp,
+ * flagging off-camera frames and lowered-head / script-reading postures.
+ */
+export async function inspectFrameSubject(
+  inputPath: string,
+  timeSec: number
+): Promise<FrameSubjectMetrics> {
+  const w = 108;
+  const h = 192;
+  const buf = await sampleRgbFrame(inputPath, timeSec, w, h);
+  if (buf.length < w * h * 3) {
+    return {
+      upperCenterScore: 0,
+      midCenterScore: 0,
+      subjectScore: 0,
+      isOffCamera: true,
+      headDownRisk: false,
+    };
+  }
+
+  const upperCenterScore = scoreRgbBand(buf, w, 14, 76, 20, 88);
+  const midCenterScore = scoreRgbBand(buf, w, 76, 132, 20, 88);
+  const subjectScore = scoreRgbBand(buf, w, 14, 144, 18, 90);
+  const isOffCamera = subjectScore < 0.08;
+  const headDownRisk =
+    !isOffCamera &&
+    upperCenterScore < 0.14 &&
+    midCenterScore > Math.max(0.25, upperCenterScore * 2.2);
+
+  return {
+    upperCenterScore,
+    midCenterScore,
+    subjectScore,
+    isOffCamera,
+    headDownRisk,
+  };
+}
+
+export const MIN_SUBSTANTIVE_TAKE_SEC = 0.75;
+
+/**
+ * Tag speech segments with duration, usability, and retake-cluster endings so
+ * short cues/stumbles are separated from substantive on-camera acting takes.
+ */
+export function classifySpeechSegments(
+  segments: SpeechSegment[],
+  minDurationSec = MIN_SUBSTANTIVE_TAKE_SEC,
+  clusterGapSec = 2.25
+): SpeechSegment[] {
+  const enriched: SpeechSegment[] = segments.map((seg) => {
+    const durationSec = Number(Math.max(0, seg.endSec - seg.startSec).toFixed(3));
+    const isShort = durationSec < minDurationSec;
+    return {
+      ...seg,
+      durationSec,
+      usable: !isShort,
+      skipReason: isShort ? "short_fragment" : seg.skipReason,
+      isLastInCluster: false,
+    };
+  });
+
+  const substantiveIndices = enriched
+    .map((s, idx) => (s.usable ? idx : -1))
+    .filter((idx) => idx >= 0);
+
+  for (let i = 0; i < substantiveIndices.length; i++) {
+    const currIdx = substantiveIndices[i];
+    const nextIdx = substantiveIndices[i + 1];
+    if (
+      nextIdx === undefined ||
+      enriched[nextIdx].startSec - enriched[currIdx].endSec > clusterGapSec
+    ) {
+      enriched[currIdx].isLastInCluster = true;
+    }
+  }
+
+  return enriched;
+}
+
+interface LabeledFrameSample {
+  timeSec: number;
+  label: string;
+  zoomUpperBody?: boolean;
+}
+
+async function renderLabeledStripGrid(
+  samplesByRow: Array<{ clipPath: string; frames: LabeledFrameSample[] }>,
+  tempDir: string,
+  outPaths: (sheetIdx: number) => string,
+  rowsPerSheet = 5
+): Promise<string[]> {
+  if (samplesByRow.length === 0) return [];
+  const ffmpeg = resolveFfmpegPath();
+  const winArial = "C:/Windows/Fonts/arial.ttf";
+  const hasArial = process.platform === "win32" && fs.existsSync(winArial);
+  const cols = samplesByRow[0].frames.length;
+  const sheets: string[] = [];
+
+  for (let r = 0; r < samplesByRow.length; r += rowsPerSheet) {
+    const batch = samplesByRow.slice(r, r + rowsPerSheet);
+    const batchDir = path.join(tempDir, `batch_${r}`);
+    await fs.promises.mkdir(batchDir, { recursive: true });
+
+    let tileIdx = 0;
+    for (const row of batch) {
+      for (const frame of row.frames) {
+        const framePath = path.join(
+          batchDir,
+          `img_${String(tileIdx).padStart(2, "0")}.jpg`
+        );
+        const safeLabel = frame.label.replace(/[':]/g, "");
+        // Zoom into upper torso + head + hands so phone/script reading is unmistakable
+        const baseFilter = frame.zoomUpperBody
+          ? "crop=iw*0.72:ih*0.56:iw*0.14:ih*0.12,scale=320:426:force_original_aspect_ratio=increase,crop=320:426"
+          : "scale=320:426:force_original_aspect_ratio=increase,crop=320:426";
+        const vf = hasArial
+          ? `${baseFilter},drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${safeLabel}':fontcolor=white:fontsize=20:box=1:boxcolor=black@0.78:boxborderw=4:x=8:y=8`
+          : baseFilter;
+        const res = await runBinary(ffmpeg, [
+          "-y",
+          "-ss",
+          String(Math.max(0, frame.timeSec)),
+          "-i",
+          row.clipPath,
+          "-frames:v",
+          "1",
+          "-vf",
+          vf,
+          "-q:v",
+          "4",
+          framePath,
+        ]);
+        if (res.code === 0 && fs.existsSync(framePath)) {
+          tileIdx++;
+        }
+      }
+    }
+
+    if (tileIdx === 0) continue;
+    const sheetIdx = Math.floor(r / rowsPerSheet) + 1;
+    const sheetPath = outPaths(sheetIdx);
+    await fs.promises.mkdir(path.dirname(sheetPath), { recursive: true });
+    const rows = Math.ceil(tileIdx / cols);
+    const res = await runBinary(ffmpeg, [
+      "-y",
+      "-i",
+      path.join(batchDir, "img_%02d.jpg"),
+      "-vf",
+      `tile=${cols}x${rows}:padding=4:color=black`,
+      "-q:v",
+      "4",
+      sheetPath,
+    ]);
+    if (res.code === 0 && fs.existsSync(sheetPath)) {
+      sheets.push(sheetPath);
+    }
+  }
+
+  return sheets;
+}
+
+function buildThreePointFrames(
+  startSec: number,
+  endSec: number,
+  startLabel: string
+): LabeledFrameSample[] {
+  const dur = Math.max(0.1, endSec - startSec);
+  const pad = Math.min(0.15, dur * 0.15);
+  const tStart = startSec + pad;
+  const tMid = (startSec + endSec) / 2;
+  const tEnd = Math.max(tStart, endSec - pad);
+  return [
+    { timeSec: tStart, label: startLabel },
+    { timeSec: tMid, label: `ZOOM (${dur.toFixed(1)}s)`, zoomUpperBody: true },
+    { timeSec: tEnd, label: "END" },
+  ];
+}
+
+/**
+ * Render [START | ZOOM | END] 3-frame contact sheets for substantive speech takes
+ * so multimodal AI planners reject script-reading, phone-glancing, and off-camera takes.
  */
 export async function extractSpeechContactSheets(
   inputPath: string,
@@ -404,79 +605,72 @@ export async function extractSpeechContactSheets(
   stem: string
 ): Promise<string[]> {
   if (segments.length === 0) return [];
-  await fs.promises.mkdir(outputDir, { recursive: true });
+  const indexed = segments.map((seg, origIdx) => ({ seg, origIdx }));
+  const substantive = indexed.filter(
+    ({ seg }) =>
+      seg.usable !== false &&
+      seg.endSec - seg.startSec >= MIN_SUBSTANTIVE_TAKE_SEC
+  );
+  const candidates = substantive.length > 0 ? substantive : indexed;
+
   const tempDir = path.join(outputDir, `_sheet_tmp_${stem}`);
   await fs.promises.mkdir(tempDir, { recursive: true });
 
-  const ffmpeg = resolveFfmpegPath();
-  const winArial = "C:/Windows/Fonts/arial.ttf";
-  const hasArial = process.platform === "win32" && fs.existsSync(winArial);
-  const sheets: string[] = [];
-
   try {
-    const framePaths: string[] = [];
-    for (let i = 0; i < segments.length; i++) {
-      const seg = segments[i];
-      const mid = (seg.startSec + seg.endSec) / 2;
-      const framePath = path.join(tempDir, `f_${String(i).padStart(3, "0")}.jpg`);
-      const label = `#${i} ${seg.startSec.toFixed(1)}s`;
-      const vf = hasArial
-        ? `scale=270:-2,drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${label}':fontcolor=white:fontsize=22:box=1:boxcolor=black@0.75:boxborderw=4:x=8:y=8`
-        : "scale=270:-2";
+    const rows = candidates.map(({ seg, origIdx }) => {
+      const tag = seg.isLastInCluster ? "*" : "";
+      const startLabel = `#${origIdx}${tag} ${seg.startSec.toFixed(1)}-${seg.endSec.toFixed(1)}s`;
+      return {
+        clipPath: inputPath,
+        frames: buildThreePointFrames(seg.startSec, seg.endSec, startLabel),
+      };
+    });
 
-      const res = await runBinary(ffmpeg, [
-        "-y",
-        "-ss",
-        String(Math.max(0, mid)),
-        "-i",
-        inputPath,
-        "-frames:v",
-        "1",
-        "-vf",
-        vf,
-        "-q:v",
-        "4",
-        framePath,
-      ]);
-      if (res.code === 0 && fs.existsSync(framePath)) {
-        framePaths.push(framePath);
-      }
-    }
-
-    const perSheet = 16;
-    for (let s = 0; s < framePaths.length; s += perSheet) {
-      const batch = framePaths.slice(s, s + perSheet);
-      const batchDir = path.join(tempDir, `batch_${s}`);
-      await fs.promises.mkdir(batchDir, { recursive: true });
-      for (let j = 0; j < batch.length; j++) {
-        await fs.promises.copyFile(
-          batch[j],
-          path.join(batchDir, `img_${String(j).padStart(2, "0")}.jpg`)
-        );
-      }
-      const cols = Math.min(4, batch.length);
-      const rows = Math.ceil(batch.length / cols);
-      const sheetIdx = Math.floor(s / perSheet) + 1;
-      const sheetPath = path.join(outputDir, `${stem}_sheet_${sheetIdx}.jpg`);
-      const res = await runBinary(ffmpeg, [
-        "-y",
-        "-i",
-        path.join(batchDir, "img_%02d.jpg"),
-        "-vf",
-        `tile=${cols}x${rows}:padding=4:color=black`,
-        "-q:v",
-        "4",
-        sheetPath,
-      ]);
-      if (res.code === 0 && fs.existsSync(sheetPath)) {
-        sheets.push(sheetPath);
-      }
-    }
+    return await renderLabeledStripGrid(
+      rows,
+      tempDir,
+      (sheetIdx) => path.join(outputDir, `${stem}_sheet_${sheetIdx}.jpg`),
+      5
+    );
   } finally {
     await fs.promises.rm(tempDir, { recursive: true, force: true });
   }
+}
 
-  return sheets;
+/**
+ * Render a [START | ZOOM | END] verification strip for every chosen cut in an EditPlan.
+ */
+export async function extractCutVerificationSheet(
+  cuts: Array<{ clipPath: string; startSec: number; endSec: number }>,
+  outputPath: string
+): Promise<string | null> {
+  if (cuts.length === 0) return null;
+  const tempDir = path.join(path.dirname(outputPath), "_verify_cuts_tmp");
+  await fs.promises.mkdir(tempDir, { recursive: true });
+
+  try {
+    const rows = cuts.map((c, idx) => ({
+      clipPath: c.clipPath,
+      frames: buildThreePointFrames(
+        c.startSec,
+        c.endSec,
+        `Cut#${idx + 1} ${c.startSec.toFixed(1)}-${c.endSec.toFixed(1)}s`
+      ),
+    }));
+
+    const rendered = await renderLabeledStripGrid(
+      rows,
+      tempDir,
+      (sheetIdx) =>
+        sheetIdx === 1
+          ? outputPath
+          : outputPath.replace(/(\.[^.]+)$/, `_${sheetIdx}$1`),
+      12
+    );
+    return rendered[0] ?? null;
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
 }
 
 export async function extractAudioSegmentMp3(

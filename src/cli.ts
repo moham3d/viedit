@@ -14,8 +14,11 @@ import {
   prepareHybridPack,
   prepareProject,
   saveEditPlan,
+  verifyProjectCuts,
 } from "./project.js";
 import { renderProject } from "./render.js";
+import { TakeCutSchema } from "./types.js";
+import { z } from "zod";
 
 const program = new Command();
 
@@ -175,15 +178,37 @@ program
   );
 
 program
-  .command("apply-plan <projectDir> <planJsonPath>")
-  .description("Validate and save an EditPlan JSON into work/edit_plan.json")
+  .command("verify-cuts <projectDir> <planJsonPath>")
+  .description("Extract zoomed [START | ZOOM | END] cut verification frames and check for reading/off-camera/short fragments")
   .action(async (projectDir: string, planJsonPath: string) => {
     const raw = JSON.parse(
       await fs.promises.readFile(path.resolve(planJsonPath), "utf8")
-    );
-    const saved = await saveEditPlan(projectDir, raw);
-    console.log(`Saved EditPlan to ${saved.editPlanPath}`);
+    ) as { cuts?: unknown };
+    const parsedCuts = z.array(TakeCutSchema).min(1).parse(raw.cuts);
+    const report = await verifyProjectCuts(projectDir, parsedCuts);
+    console.log(JSON.stringify(report, null, 2));
+    if (!report.ok) process.exit(1);
   });
+
+program
+  .command("apply-plan <projectDir> <planJsonPath>")
+  .description("Validate, strictly verify cuts, and save an EditPlan JSON into work/edit_plan.json")
+  .option("--skip-verify", "Bypass strict cut verification", false)
+  .action(
+    async (
+      projectDir: string,
+      planJsonPath: string,
+      opts: { skipVerify: boolean }
+    ) => {
+      const raw = JSON.parse(
+        await fs.promises.readFile(path.resolve(planJsonPath), "utf8")
+      );
+      const saved = await saveEditPlan(projectDir, raw, {
+        strict: opts.skipVerify ? false : undefined,
+      });
+      console.log(`Saved EditPlan to ${saved.editPlanPath}`);
+    }
+  );
 
 program
   .command("render <projectDir>")
