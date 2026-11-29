@@ -5,6 +5,7 @@ import {
   detectSafeHookPlacement,
   detectSpeechSegments,
   extractAudioSegmentMp3,
+  extractSpeechContactSheets,
   extractThumbnail,
   normalizeClipAudio,
   probeMedia,
@@ -169,6 +170,7 @@ export async function prepareHybridPack(
 
   const segmentMp3s: string[] = [];
   const thumbnails: string[] = [];
+  const contactSheets: string[] = [];
   let hookPlacement: HookPlacementSuggestion | undefined;
 
   for (const clip of prep.clips) {
@@ -177,6 +179,16 @@ export async function prepareHybridPack(
     const thumbPath = path.join(paths.thumbsDir, `${stem}.jpg`);
     await extractThumbnail(clip.path, midpoint, thumbPath);
     thumbnails.push(thumbPath);
+
+    if (clip.speechSegments.length > 0) {
+      const sheets = await extractSpeechContactSheets(
+        clip.path,
+        clip.speechSegments,
+        paths.thumbsDir,
+        stem
+      );
+      contactSheets.push(...sheets);
+    }
 
     if (!hookPlacement) {
       const hookTime = clip.speechSegments[0]?.startSec ?? midpoint;
@@ -202,6 +214,7 @@ export async function prepareHybridPack(
     prep,
     hybridAudioPath: paths.hybridAudioPath,
     thumbnails,
+    contactSheets,
     hookPlacement,
   };
 }

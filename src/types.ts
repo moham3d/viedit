@@ -178,6 +178,7 @@ export interface HybridPackReport {
   prep: ProjectPrepReport;
   hybridAudioPath: string;
   thumbnails: string[];
+  contactSheets?: string[];
   hookPlacement?: {
     recommendedPlacement: "top" | "bottom-above-captions";
     topSubjectScore: number;

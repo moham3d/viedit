@@ -393,6 +393,92 @@ export async function detectSafeHookPlacement(
   return { recommendedPlacement, topSubjectScore, bottomSubjectScore };
 }
 
+/**
+ * Render 4x4 timestamped contact sheets (1 midpoint frame per speechSegment)
+ * so multimodal AI planners can visually reject off-camera / phone-reading takes.
+ */
+export async function extractSpeechContactSheets(
+  inputPath: string,
+  segments: SpeechSegment[],
+  outputDir: string,
+  stem: string
+): Promise<string[]> {
+  if (segments.length === 0) return [];
+  await fs.promises.mkdir(outputDir, { recursive: true });
+  const tempDir = path.join(outputDir, `_sheet_tmp_${stem}`);
+  await fs.promises.mkdir(tempDir, { recursive: true });
+
+  const ffmpeg = resolveFfmpegPath();
+  const winArial = "C:/Windows/Fonts/arial.ttf";
+  const hasArial = process.platform === "win32" && fs.existsSync(winArial);
+  const sheets: string[] = [];
+
+  try {
+    const framePaths: string[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      const mid = (seg.startSec + seg.endSec) / 2;
+      const framePath = path.join(tempDir, `f_${String(i).padStart(3, "0")}.jpg`);
+      const label = `#${i} ${seg.startSec.toFixed(1)}s`;
+      const vf = hasArial
+        ? `scale=270:-2,drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${label}':fontcolor=white:fontsize=22:box=1:boxcolor=black@0.75:boxborderw=4:x=8:y=8`
+        : "scale=270:-2";
+
+      const res = await runBinary(ffmpeg, [
+        "-y",
+        "-ss",
+        String(Math.max(0, mid)),
+        "-i",
+        inputPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        vf,
+        "-q:v",
+        "4",
+        framePath,
+      ]);
+      if (res.code === 0 && fs.existsSync(framePath)) {
+        framePaths.push(framePath);
+      }
+    }
+
+    const perSheet = 16;
+    for (let s = 0; s < framePaths.length; s += perSheet) {
+      const batch = framePaths.slice(s, s + perSheet);
+      const batchDir = path.join(tempDir, `batch_${s}`);
+      await fs.promises.mkdir(batchDir, { recursive: true });
+      for (let j = 0; j < batch.length; j++) {
+        await fs.promises.copyFile(
+          batch[j],
+          path.join(batchDir, `img_${String(j).padStart(2, "0")}.jpg`)
+        );
+      }
+      const cols = Math.min(4, batch.length);
+      const rows = Math.ceil(batch.length / cols);
+      const sheetIdx = Math.floor(s / perSheet) + 1;
+      const sheetPath = path.join(outputDir, `${stem}_sheet_${sheetIdx}.jpg`);
+      const res = await runBinary(ffmpeg, [
+        "-y",
+        "-i",
+        path.join(batchDir, "img_%02d.jpg"),
+        "-vf",
+        `tile=${cols}x${rows}:padding=4:color=black`,
+        "-q:v",
+        "4",
+        sheetPath,
+      ]);
+      if (res.code === 0 && fs.existsSync(sheetPath)) {
+        sheets.push(sheetPath);
+      }
+    }
+  } finally {
+    await fs.promises.rm(tempDir, { recursive: true, force: true });
+  }
+
+  return sheets;
+}
+
 export async function extractAudioSegmentMp3(
   inputPath: string,
   startSec: number,
