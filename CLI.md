@@ -1,0 +1,71 @@
+# CLI.md — Viedit CLI Reference
+
+`viedit` is the command-line interface defined in `src/cli.ts` (`dist/cli.js`).
+
+## Invocation
+
+```bash
+npx viedit <command> [options]
+# or directly via Node:
+node dist/cli.js <command> [options]
+```
+
+## Commands
+
+### `prepare <projectDir>`
+Probe raw clips, detect speech segments, and optionally normalize audio.
+
+- `--normalize` — Normalize clip audio to `-14 LUFS` (default: `false`)
+
+```bash
+npx viedit prepare "./my-video" --normalize
+```
+
+### `prepare-hybrid <projectDir>`
+Pack speech-only `work/hybrid_speech.mp3` and 360p midpoint thumbnails for low-token AI planning.
+
+```bash
+npx viedit prepare-hybrid "./my-video"
+```
+
+### `index-brolls <brollsDir>`
+Inspect available B-roll videos and images in a directory.
+
+```bash
+npx viedit index-brolls "./my-video/brolls"
+```
+
+### `hyperframe <projectDir> <sceneId>`
+Scaffold or render a HyperFrames HTML/CSS/GSAP overlay scene into `work/overlays/<sceneId>.webm` (VP9 with alpha).
+
+- `--html <path>` — Path to custom HTML file for the scene
+- `--scaffold-only` — Only write the starter HTML without rendering (default: `false`)
+
+```bash
+npx viedit hyperframe "./my-video" intro_hook --html "./intro.html"
+npx viedit hyperframe "./my-video" intro_hook --scaffold-only
+```
+
+### `apply-plan <projectDir> <planJsonPath>`
+Validate and save an `EditPlan` JSON file into `work/edit_plan.json`.
+
+```bash
+npx viedit apply-plan "./my-video" "./plan.json"
+```
+
+### `render <projectDir>`
+Render the final video using Remotion + HyperFrames overlays + captions + SFX.
+
+- `--out <path>` — Custom output MP4 path (default: `<projectDir>/output/final.mp4`)
+
+```bash
+npx viedit render "./my-video"
+npx viedit render "./my-video" --out "./my-video/output/cut_v2.mp4"
+```
+
+### `mcp`
+Start the Viedit MCP stdio server.
+
+```bash
+npx viedit mcp
+```

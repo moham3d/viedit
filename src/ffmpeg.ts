@@ -300,6 +300,99 @@ export async function extractThumbnail(
   }
 }
 
+export interface HookPlacementSuggestion {
+  recommendedPlacement: "top" | "bottom-above-captions";
+  topSubjectScore: number;
+  bottomSubjectScore: number;
+}
+
+/**
+ * Sample a 108x192 RGB frame and compare skin-tone + edge density in the top band
+ * (6%-28%) vs the lower-third band above captions (60%-78%) to avoid covering faces.
+ */
+export async function detectSafeHookPlacement(
+  inputPath: string,
+  timeSec: number
+): Promise<HookPlacementSuggestion> {
+  const w = 108;
+  const h = 192;
+  const expectedBytes = w * h * 3;
+  const ffmpeg = resolveFfmpegPath();
+
+  const buf = await new Promise<Buffer>((resolve, reject) => {
+    const child = spawn(
+      ffmpeg,
+      [
+        "-y",
+        "-ss",
+        String(Math.max(0, timeSec)),
+        "-i",
+        inputPath,
+        "-frames:v",
+        "1",
+        "-vf",
+        `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`,
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "pipe:1",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
+    );
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (c: Buffer) => chunks.push(c));
+    child.on("error", reject);
+    child.on("close", () => resolve(Buffer.concat(chunks)));
+  });
+
+  if (buf.length < expectedBytes) {
+    return {
+      recommendedPlacement: "bottom-above-captions",
+      topSubjectScore: 0,
+      bottomSubjectScore: 0,
+    };
+  }
+
+  const scoreBand = (yStart: number, yEnd: number): number => {
+    let score = 0;
+    let count = 0;
+    for (let y = yStart; y < yEnd; y++) {
+      for (let x = 21; x < 87; x++) {
+        const idx = (y * w + x) * 3;
+        const r = buf[idx];
+        const g = buf[idx + 1];
+        const b = buf[idx + 2];
+        const isSkin =
+          r > 95 &&
+          g > 40 &&
+          b > 20 &&
+          Math.max(r, g, b) - Math.min(r, g, b) > 15 &&
+          Math.abs(r - g) > 15 &&
+          r > g &&
+          r > b;
+        const nextIdx = (y * w + Math.min(w - 1, x + 1)) * 3;
+        const edge =
+          Math.abs(r - buf[nextIdx]) +
+          Math.abs(g - buf[nextIdx + 1]) +
+          Math.abs(b - buf[nextIdx + 2]);
+        score += (isSkin ? 2.5 : 0) + Math.min(1, edge / 90) * 0.6;
+        count++;
+      }
+    }
+    return count > 0 ? +(score / count).toFixed(4) : 0;
+  };
+
+  const topSubjectScore = scoreBand(12, 54);
+  const bottomSubjectScore = scoreBand(115, 150);
+  const recommendedPlacement =
+    topSubjectScore >= bottomSubjectScore * 0.95
+      ? "bottom-above-captions"
+      : "top";
+
+  return { recommendedPlacement, topSubjectScore, bottomSubjectScore };
+}
+
 export async function extractAudioSegmentMp3(
   inputPath: string,
   startSec: number,

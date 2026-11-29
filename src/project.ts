@@ -2,11 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   concatMp3Segments,
+  detectSafeHookPlacement,
   detectSpeechSegments,
   extractAudioSegmentMp3,
   extractThumbnail,
   normalizeClipAudio,
   probeMedia,
+  type HookPlacementSuggestion,
 } from "./ffmpeg.js";
 import {
   EditPlanSchema,
@@ -167,6 +169,7 @@ export async function prepareHybridPack(
 
   const segmentMp3s: string[] = [];
   const thumbnails: string[] = [];
+  let hookPlacement: HookPlacementSuggestion | undefined;
 
   for (const clip of prep.clips) {
     const stem = path.parse(clip.filename).name;
@@ -174,6 +177,11 @@ export async function prepareHybridPack(
     const thumbPath = path.join(paths.thumbsDir, `${stem}.jpg`);
     await extractThumbnail(clip.path, midpoint, thumbPath);
     thumbnails.push(thumbPath);
+
+    if (!hookPlacement) {
+      const hookTime = clip.speechSegments[0]?.startSec ?? midpoint;
+      hookPlacement = await detectSafeHookPlacement(clip.path, hookTime);
+    }
 
     if (!clip.hasAudio) continue;
 
@@ -194,6 +202,7 @@ export async function prepareHybridPack(
     prep,
     hybridAudioPath: paths.hybridAudioPath,
     thumbnails,
+    hookPlacement,
   };
 }
 
