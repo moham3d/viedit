@@ -303,7 +303,7 @@ export function buildStickmanBrollHtml(
 `;
 }
 
-export type VfxOverlayEffect = "rgb-glitch" | "holo-pixel";
+export type VfxOverlayEffect = "rgb-glitch" | "holo-pixel" | "crt-retro";
 export type VfxOverlayStyle = "boxed" | "unboxed";
 
 export interface VfxOverlayOptions {
@@ -324,12 +324,44 @@ export interface VfxOverlayOptions {
 
 function getVfxShaderConfig(effect: VfxOverlayEffect): {
   frag: string;
-  uniformName: "uGlitch" | "uPixel";
+  uniformName: "uGlitch" | "uPixel" | "uCrt";
   overflow: number;
   startVal: number;
   midVal: number;
   endVal: number;
 } {
+  if (effect === "crt-retro") {
+    return {
+      uniformName: "uCrt",
+      overflow: 28,
+      startVal: 1.0,
+      midVal: 0.45,
+      endVal: 1.0,
+      frag: `
+      precision highp float;
+      uniform sampler2D src;
+      uniform vec2 resolution;
+      uniform vec2 offset;
+      uniform float uTime;
+      uniform float uCrt;
+      out vec4 outColor;
+
+      void main() {
+        vec2 uv = (gl_FragCoord.xy - offset) / resolution;
+        float jitter = sin(uTime * 19.0 + uv.y * 28.0) * 0.004 * uCrt;
+        float r = texture(src, uv + vec2(0.008 * uCrt + jitter, 0.0)).r;
+        float g = texture(src, uv + vec2(jitter, 0.0)).g;
+        float b = texture(src, uv - vec2(0.008 * uCrt - jitter, 0.0)).b;
+        float a = max(max(texture(src, uv + vec2(0.008 * uCrt, 0.0)).a, texture(src, uv).a), texture(src, uv - vec2(0.008 * uCrt, 0.0)).a);
+
+        float scan = 0.86 + 0.14 * sin(uv.y * 190.0 + uTime * 6.0);
+        float grille = 0.92 + 0.08 * sin(uv.x * 240.0);
+        vec3 warm = vec3(r * 1.06, g * 1.01, b * 0.95) * scan * grille;
+        outColor = vec4(warm, a);
+      }`,
+    };
+  }
+
   if (effect === "holo-pixel") {
     return {
       uniformName: "uPixel",
@@ -415,7 +447,12 @@ export function buildVfxOverlayHtml(
   const style: VfxOverlayStyle = options.style ?? "unboxed";
   const isBoxed = style === "boxed";
   const accent =
-    options.accentColor ?? (effect === "holo-pixel" ? "#38BDF8" : "#FACC15");
+    options.accentColor ??
+    (effect === "holo-pixel"
+      ? "#38BDF8"
+      : effect === "crt-retro"
+        ? "#FB923C"
+        : "#FACC15");
   const isRtl =
     options.rtl ??
     /[\u0600-\u06FF]/.test(
@@ -431,7 +468,11 @@ export function buildVfxOverlayHtml(
   const shaderCfg = getVfxShaderConfig(effect);
   const kickerText =
     options.kicker ??
-    (effect === "holo-pixel" ? "HOLO SHADER" : "GLITCH OVERLAY");
+    (effect === "holo-pixel"
+      ? "HOLO SHADER"
+      : effect === "crt-retro"
+        ? "CRT PHOSPHOR"
+        : "GLITCH OVERLAY");
   const tOut = +Math.max(0.5, durationSec - 0.35).toFixed(2);
   const tOutFx = +Math.max(0.35, durationSec - 0.65).toFixed(2);
 
@@ -566,6 +607,289 @@ export function buildVfxOverlayHtml(
 `;
 }
 
+export type MotionBrollKind = "stat-counter" | "split-compare" | "quote-highlight";
+
+export interface MotionBrollOptions {
+  kind: MotionBrollKind;
+  title: string;
+  style?: VfxOverlayStyle;
+  placement?: "top" | "center" | "bottom-above-captions";
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  rtl?: boolean;
+  accentColor?: string;
+  sourceTag?: string;
+  // stat-counter fields
+  value?: number;
+  prefix?: string;
+  suffix?: string;
+  decimals?: number;
+  // split-compare fields
+  leftLabel?: string;
+  leftValue?: string;
+  rightLabel?: string;
+  rightValue?: string;
+  // quote-highlight fields
+  quote?: string;
+  highlightText?: string;
+}
+
+/**
+ * Generates documentary-grade motion B-roll & scratch-scene HTML overlays
+ * (rolling stat counters, split comparisons, and evidence highlight sweeps).
+ */
+export function buildMotionBrollHtml(
+  sceneId: string,
+  options: MotionBrollOptions
+): string {
+  const width = options.width ?? 1080;
+  const height = options.height ?? 1920;
+  const fps = options.fps ?? 30;
+  const durationSec = Math.max(1.8, options.durationSec ?? 4.0);
+  const style: VfxOverlayStyle = options.style ?? "boxed";
+  const isBoxed = style === "boxed";
+  const accent = options.accentColor ?? "#FACC15";
+  const sampleText = [
+    options.title,
+    options.sourceTag,
+    options.leftLabel,
+    options.rightLabel,
+    options.quote,
+    options.highlightText,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const isRtl = options.rtl ?? /[\u0600-\u06FF]/.test(sampleText);
+
+  const posCss =
+    options.placement === "center"
+      ? "top: 50%; transform: translateY(-50%) scale(0.95);"
+      : options.placement === "bottom-above-captions"
+        ? "bottom: 380px;"
+        : "top: 86px;";
+
+  const cardBg = isBoxed
+    ? "background: linear-gradient(145deg, rgba(15, 20, 30, 0.92), rgba(22, 26, 38, 0.88)); border: 2px solid rgba(250, 204, 21, 0.55); box-shadow: 0 24px 60px rgba(0,0,0,0.58); border-radius: 28px; padding: 28px 36px;"
+    : "background: transparent; padding: 12px 18px;";
+
+  const tOut = +Math.max(0.6, durationSec - 0.35).toFixed(2);
+  let bodyMarkup = "";
+  let animScript = "";
+
+  if (options.kind === "stat-counter") {
+    const targetVal = options.value ?? 90;
+    const decimals = options.decimals ?? (Number.isInteger(targetVal) ? 0 : 1);
+    const prefix = escapeHtml(options.prefix ?? "");
+    const suffix = escapeHtml(options.suffix ?? "");
+    bodyMarkup = `
+      <div class="stat-row">
+        <div class="stat-num" id="statNum">${prefix}0${suffix}</div>
+        <div class="stat-meta">
+          ${options.sourceTag ? `<div class="source-chip">${escapeHtml(options.sourceTag)}</div>` : ""}
+          <div class="stat-label">${escapeHtml(options.title)}</div>
+        </div>
+      </div>`;
+    animScript = `
+      const ctr = { v: 0 };
+      const el = document.getElementById("statNum");
+      tl.to(ctr, {
+        v: ${targetVal},
+        duration: 0.72,
+        ease: "power3.out",
+        onUpdate: () => {
+          el.textContent = ${JSON.stringify(prefix)} + ctr.v.toFixed(${decimals}) + ${JSON.stringify(suffix)};
+        }
+      }, 0.12);`;
+  } else if (options.kind === "split-compare") {
+    const lLabel = escapeHtml(options.leftLabel ?? "Before");
+    const lVal = escapeHtml(options.leftValue ?? "0%");
+    const rLabel = escapeHtml(options.rightLabel ?? "After");
+    const rVal = escapeHtml(options.rightValue ?? "100%");
+    bodyMarkup = `
+      <div class="split-title">${escapeHtml(options.title)}</div>
+      <div class="split-grid">
+        <div class="half bad" id="halfBad">
+          <div class="half-tag">${lLabel}</div>
+          <div class="half-val">${lVal}</div>
+        </div>
+        <div class="divider" id="divider"></div>
+        <div class="half good" id="halfGood">
+          <div class="half-tag">${rLabel}</div>
+          <div class="half-val">${rVal}</div>
+        </div>
+      </div>`;
+    animScript = `
+      tl.from("#divider", { scaleY: 0, duration: 0.32, ease: "power2.out" }, 0.12)
+        .from("#halfBad", { x: ${isRtl ? 32 : -32}, opacity: 0, duration: 0.36, ease: "power3.out" }, 0.2)
+        .from("#halfGood", { x: ${isRtl ? -32 : 32}, opacity: 0, duration: 0.36, ease: "power3.out" }, 0.32);`;
+  } else {
+    const rawQuote = options.quote ?? options.title;
+    const hl = options.highlightText?.trim();
+    let quoteHtml = escapeHtml(rawQuote);
+    if (hl && rawQuote.includes(hl)) {
+      const idx = rawQuote.indexOf(hl);
+      const before = escapeHtml(rawQuote.slice(0, idx));
+      const mid = escapeHtml(hl);
+      const after = escapeHtml(rawQuote.slice(idx + hl.length));
+      quoteHtml = `${before}<span class="hl-wrap"><span class="hl-bar" id="hlBar"></span><span class="hl-text" id="hlText">${mid}</span></span>${after}`;
+    } else {
+      quoteHtml = `<span class="hl-wrap"><span class="hl-bar" id="hlBar"></span><span class="hl-text" id="hlText">${quoteHtml}</span></span>`;
+    }
+    bodyMarkup = `
+      <div class="quote-head">
+        <span class="quote-title">${escapeHtml(options.title)}</span>
+        ${options.sourceTag ? `<span class="source-chip">${escapeHtml(options.sourceTag)}</span>` : ""}
+      </div>
+      <div class="quote-body">${quoteHtml}</div>`;
+    animScript = `
+      tl.to("#hlBar", { scaleX: 1, duration: 0.55, ease: "power2.out" }, 0.42)
+        .to("#hlText", { color: "#0F172A", duration: 0.25 }, 0.52);`;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="${isRtl ? "ar" : "en"}" dir="${isRtl ? "rtl" : "ltr"}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=${width}, initial-scale=1.0" />
+  <title>${escapeHtml(sceneId)}</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <style>
+    @font-face {
+      font-family: "Cairo";
+      src: url("assets/fonts/cairo-arabic.woff2") format("woff2");
+      font-weight: 200 1000;
+      unicode-range: U+0600-06FF, U+FE70-FEFF, U+200C-200F;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: ${width}px;
+      height: ${height}px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Cairo", system-ui, -apple-system, sans-serif;
+    }
+    .comp { position: relative; width: ${width}px; height: ${height}px; }
+    .card {
+      position: absolute;
+      left: 80px;
+      right: 80px;
+      ${posCss}
+      ${cardBg}
+      color: #F8FAFC;
+      opacity: 0;
+    }
+    .source-chip {
+      display: inline-block;
+      align-self: flex-start;
+      padding: 4px 14px;
+      border-radius: 999px;
+      background: ${accent};
+      color: #0F172A;
+      font-size: 20px;
+      font-weight: 900;
+    }
+    .stat-row { display: flex; align-items: center; gap: 28px; }
+    .stat-num {
+      font-size: 96px;
+      font-weight: 900;
+      line-height: 1;
+      color: ${accent};
+      font-variant-numeric: tabular-nums;
+      text-shadow: 0 6px 24px rgba(0,0,0,0.85);
+      flex-shrink: 0;
+    }
+    .stat-meta { display: flex; flex-direction: column; gap: 8px; }
+    .stat-label {
+      font-size: 36px;
+      font-weight: 800;
+      line-height: 1.25;
+      text-shadow: 0 3px 14px rgba(0,0,0,0.9);
+    }
+    .split-title {
+      font-size: 30px;
+      font-weight: 800;
+      color: ${accent};
+      margin-bottom: 16px;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.85);
+    }
+    .split-grid {
+      display: flex;
+      align-items: stretch;
+      gap: 18px;
+    }
+    .half {
+      flex: 1;
+      border-radius: 20px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .half.bad {
+      background: rgba(127, 29, 29, 0.55);
+      border: 2px solid rgba(248, 113, 113, 0.7);
+    }
+    .half.good {
+      background: rgba(20, 83, 45, 0.58);
+      border: 2px solid rgba(74, 222, 128, 0.78);
+    }
+    .half-tag { font-size: 24px; font-weight: 700; color: #E2E8F0; }
+    .half-val { font-size: 46px; font-weight: 900; color: #FFFFFF; }
+    .divider {
+      width: 4px;
+      border-radius: 4px;
+      background: ${accent};
+      transform-origin: top center;
+    }
+    .quote-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    .quote-title { font-size: 26px; font-weight: 800; color: #CBD5E1; }
+    .quote-body {
+      font-size: 38px;
+      font-weight: 800;
+      line-height: 1.45;
+      color: #F8FAFC;
+      text-shadow: 0 3px 14px rgba(0,0,0,0.9);
+    }
+    .hl-wrap { position: relative; display: inline-block; padding: 0 8px; }
+    .hl-bar {
+      position: absolute;
+      inset: 4px 0;
+      background: ${accent};
+      border-radius: 8px;
+      transform: scaleX(0);
+      transform-origin: ${isRtl ? "right center" : "left center"};
+      z-index: 0;
+    }
+    .hl-text { position: relative; z-index: 1; }
+  </style>
+</head>
+<body data-fps="${fps}" data-duration="${durationSec}">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}">
+    <div class="card" id="card" data-start="0" data-duration="${durationSec}">
+      ${bodyMarkup}
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline();
+    tl.fromTo("#card", { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: 0.35, ease: "back.out(1.4)" }, 0);
+    ${animScript}
+    tl.to("#card", { opacity: 0, y: -16, duration: 0.34, ease: "power2.in" }, ${tOut});
+    window.__timelines = window.__timelines || {};
+    window.__timelines[${JSON.stringify(sceneId)}] = tl;
+  </script>
+</body>
+</html>
+`;
+}
+
 async function copyJsTree(srcDir: string, destDir: string): Promise<void> {
   await fs.promises.mkdir(destDir, { recursive: true });
   const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
@@ -605,6 +929,11 @@ export async function scaffoldHyperframeScene(
   const vfxEsmDir = path.join(pkgRoot, "node_modules", "@vfx-js", "core", "lib", "esm");
   if (fs.existsSync(vfxEsmDir)) {
     await copyJsTree(vfxEsmDir, path.join(sceneDir, "assets", "vendor", "vfx-core"));
+  }
+
+  const opuscarDir = path.join(pkgRoot, "assets", "vendor", "opuscar");
+  if (fs.existsSync(opuscarDir)) {
+    await copyJsTree(opuscarDir, path.join(sceneDir, "assets", "vendor", "opuscar"));
   }
 
   return { sceneDir, htmlPath };

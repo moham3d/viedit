@@ -249,12 +249,50 @@ export async function detectSpeechSegments(
   return parseSilenceDetectOutput(res.stderr, durationSec, paddingSec);
 }
 
+/**
+ * Noise-reduce and master clip audio to -14 LUFS using two-pass loudnorm plus
+ * an oversampled true-peak limiter (-1.6 dBFS) to prevent AAC inter-sample clipping.
+ */
 export async function normalizeClipAudio(
   inputPath: string,
   outputPath: string
 ): Promise<void> {
   await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
   const ffmpeg = resolveFfmpegPath();
+
+  const pass1 = await runBinary(ffmpeg, [
+    "-y",
+    "-i",
+    inputPath,
+    "-vn",
+    "-af",
+    "afftdn=nf=-25,loudnorm=I=-14:TP=-1.2:LRA=11:print_format=json",
+    "-f",
+    "null",
+    "-",
+  ]);
+
+  let loudnormFilter = "loudnorm=I=-14:TP=-1.2:LRA=11";
+  const jsonMatch = pass1.stderr.match(/\{[\s\S]*?"input_i"[\s\S]*?\}/);
+  if (jsonMatch) {
+    try {
+      const m = JSON.parse(jsonMatch[0]) as Record<string, string>;
+      const fields = [
+        m.input_i,
+        m.input_tp,
+        m.input_lra,
+        m.input_thresh,
+        m.target_offset,
+      ].map(Number);
+      if (fields.every((n) => Number.isFinite(n))) {
+        loudnormFilter = `loudnorm=I=-14:TP=-1.2:LRA=11:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true`;
+      }
+    } catch {
+      // Fallback to single-pass loudnorm
+    }
+  }
+
+  const af = `afftdn=nf=-25,${loudnormFilter},aresample=192000,alimiter=limit=0.8318:attack=10:release=200:level=disabled:latency=1,aresample=48000`;
   const res = await runBinary(ffmpeg, [
     "-y",
     "-i",
@@ -262,7 +300,7 @@ export async function normalizeClipAudio(
     "-c:v",
     "copy",
     "-af",
-    "afftdn=nf=-25,loudnorm=I=-14:TP=-1.5:LRA=11",
+    af,
     "-c:a",
     "aac",
     "-b:a",

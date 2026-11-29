@@ -10,6 +10,7 @@ const DEFAULT_PLAN: EditPlan = {
   width: 1080,
   height: 1920,
   fps: 30,
+  backgroundColor: "#000000",
   colorPreset: "none",
   normalizeAudio: true,
   cuts: [{ clip: "sample.mp4", startSec: 0, endSec: 5, volume: 1, speed: 1 }],
@@ -20,11 +21,18 @@ const DEFAULT_PLAN: EditPlan = {
 };
 
 export function computeTotalFrames(plan: EditPlan): number {
-  const total = plan.cuts.reduce((acc, cut) => {
+  const cutsFrames = plan.cuts.reduce((acc, cut) => {
     const durSec = Math.max(0.05, (cut.endSec - cut.startSec) / cut.speed);
     return acc + Math.max(1, Math.round(durSec * plan.fps));
   }, 0);
-  return Math.max(1, total);
+  const maxOverlaySec = Math.max(
+    0,
+    ...plan.brolls.map((b) => b.endSec),
+    ...plan.hyperframes.map((h) => h.endSec),
+    ...plan.captions.map((c) => c.endSec)
+  );
+  const overlayFrames = Math.round(maxOverlaySec * plan.fps);
+  return Math.max(1, cutsFrames, overlayFrames);
 }
 
 export const RemotionRoot: React.FC = () => {

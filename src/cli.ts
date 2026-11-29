@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
 import {
+  buildMotionBrollHtml,
   buildStickmanBrollHtml,
   buildVfxOverlayHtml,
   renderHyperframeScene,
@@ -138,7 +139,7 @@ program
   .option("--kicker <text>", "Optional eyebrow label")
   .option("--subtitle <text>", "Optional subtitle text")
   .option("--icon <name>", "Icon name (bottle,shredder,pot,shorts,chart,check,alert,spark)", "spark")
-  .option("--effect <preset>", "rgb-glitch or holo-pixel", "rgb-glitch")
+  .option("--effect <preset>", "rgb-glitch, holo-pixel, or crt-retro", "rgb-glitch")
   .option("--style <framing>", "boxed or unboxed", "unboxed")
   .option("--placement <pos>", "top or bottom-above-captions", "top")
   .option("--duration <sec>", "Duration in seconds", "3.5")
@@ -151,7 +152,7 @@ program
         kicker?: string;
         subtitle?: string;
         icon: string;
-        effect: "rgb-glitch" | "holo-pixel";
+        effect: "rgb-glitch" | "holo-pixel" | "crt-retro";
         style: "boxed" | "unboxed";
         placement: "top" | "bottom-above-captions";
         duration: string;
@@ -167,6 +168,73 @@ program
         style: opts.style,
         placement: opts.placement,
         durationSec,
+      });
+      await scaffoldHyperframeScene(projectDir, sceneId, {
+        html,
+        durationSec,
+      });
+      const res = await renderHyperframeScene(projectDir, sceneId);
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("motion-broll <projectDir> <sceneId>")
+  .description("Generate and render documentary motion B-rolls (stat-counter, split-compare, quote-highlight)")
+  .requiredOption("--kind <kind>", "stat-counter, split-compare, or quote-highlight")
+  .requiredOption("--title <title>", "Headline or stat description")
+  .option("--style <framing>", "boxed or unboxed", "boxed")
+  .option("--placement <pos>", "top, center, or bottom-above-captions", "top")
+  .option("--duration <sec>", "Duration in seconds", "4.0")
+  .option("--source <tag>", "Optional source chip")
+  .option("--value <num>", "Target number for stat-counter")
+  .option("--prefix <text>", "Stat prefix")
+  .option("--suffix <text>", "Stat suffix (e.g. %)")
+  .option("--left-label <text>", "Left label for split-compare")
+  .option("--left-value <text>", "Left value for split-compare")
+  .option("--right-label <text>", "Right label for split-compare")
+  .option("--right-value <text>", "Right value for split-compare")
+  .option("--quote <text>", "Quote text for quote-highlight")
+  .option("--highlight <text>", "Phrase inside quote to sweep highlight")
+  .action(
+    async (
+      projectDir: string,
+      sceneId: string,
+      opts: {
+        kind: "stat-counter" | "split-compare" | "quote-highlight";
+        title: string;
+        style: "boxed" | "unboxed";
+        placement: "top" | "center" | "bottom-above-captions";
+        duration: string;
+        source?: string;
+        value?: string;
+        prefix?: string;
+        suffix?: string;
+        leftLabel?: string;
+        leftValue?: string;
+        rightLabel?: string;
+        rightValue?: string;
+        quote?: string;
+        highlight?: string;
+      }
+    ) => {
+      const durationSec = Number(opts.duration) || 4.0;
+      const html = buildMotionBrollHtml(sceneId, {
+        kind: opts.kind,
+        title: opts.title,
+        style: opts.style,
+        placement: opts.placement,
+        durationSec,
+        sourceTag: opts.source,
+        value: opts.value !== undefined ? Number(opts.value) : undefined,
+        prefix: opts.prefix,
+        suffix: opts.suffix,
+        leftLabel: opts.leftLabel,
+        leftValue: opts.leftValue,
+        rightLabel: opts.rightLabel,
+        rightValue: opts.rightValue,
+        quote: opts.quote,
+        highlightText: opts.highlight,
       });
       await scaffoldHyperframeScene(projectDir, sceneId, {
         html,

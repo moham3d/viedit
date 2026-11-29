@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  buildMotionBrollHtml,
   buildStickmanBrollHtml,
   buildVfxOverlayHtml,
   renderHyperframeScene,
@@ -30,15 +31,29 @@ const STICKMAN_ICON_VALUES = [
 ] as const;
 
 export const CREATOR_QA_CHECKLIST = [
-  "Hook/overlay position: top safe zone, bottom (above captions), or none?",
+  "Mode: edit recorded takes or create a motion video from scratch (or combine both)?",
+  "Hook/overlay position: top safe zone, bottom (above captions), center (scratch), or none?",
   "Overlay framing: boxed (dark glass card), unboxed (borderless floating), or both?",
-  "Visual / B-roll shader FX (vfx-js): rgb-glitch (RGB glitch + wave), holo-pixel (pixelate reveal + holographic shimmer), stickman (3-step explainer), standard (GSAP only), or none?",
+  "Visual / B-roll style: rgb-glitch, holo-pixel, crt-retro (vfx-js shaders), stat-counter, split-compare, quote-highlight (documentary B-rolls), stickman (3-step explainer), standard (GSAP only), or none?",
   "Caption font: playpen (casual Arabic), cairo (modern geometric), markazi (editorial), or system?",
   "Caption animation & position: pop / slide-up / fade, at bottom / center / top?",
   "Color preset: clean, warm, cinematic, crisp, bw, or none?",
-  "Sound effects (autoSfx): whoosh-in / whoosh-out on hooks, pop on B-rolls, or none?",
+  "Sound effects (autoSfx / sfx): whoosh-in / whoosh-out, pop, tick (counters), thump (comparisons), ding (highlights), shimmer, or none?",
   "Extra stat/topic callout overlays or B-rolls to highlight key moments?",
 ];
+
+async function scaffoldAndRenderMcp(
+  projectDir: string,
+  sceneId: string,
+  html: string,
+  durationSec?: number
+) {
+  await scaffoldHyperframeScene(projectDir, sceneId, { html, durationSec });
+  const rendered = await renderHyperframeScene(projectDir, sceneId);
+  return {
+    content: [{ type: "text" as const, text: JSON.stringify(rendered, null, 2) }],
+  };
+}
 
 export function createVieditMcpServer(): McpServer {
   const server = new McpServer(
@@ -48,7 +63,7 @@ export function createVieditMcpServer(): McpServer {
     },
     {
       instructions:
-        "When editing a video with viedit: (1) After prepare_hybrid_pack, visually inspect the [START | ZOOM | END] contactSheets and prefer final takes in each retake cluster (* / isLastInCluster) — strictly reject any segment where the actor is holding a phone, looking down at a script/notes, rehearsing, or off-camera. (2) Run a concise one-shot Q&A with the creator covering hook position, overlay framing (boxed vs unboxed), visual/B-roll shader FX (rgb-glitch, holo-pixel, stickman, standard, or none), caption font/animation, color preset, SFX, and extra callouts. (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
+        "When editing recorded takes or creating a video from scratch with viedit: (1) For recorded footage, run prepare_hybrid_pack, visually inspect [START | ZOOM | END] contactSheets, and prefer cluster-final takes (* / isLastInCluster) — strictly reject phone/script-reading, rehearsal, or off-camera takes. For scratch motion videos, cuts[] may be empty when hyperframes[] or brolls[] are supplied. (2) Run a concise one-shot Q&A covering mode, hook/overlay position, overlay framing (boxed vs unboxed), visual/B-roll preset (rgb-glitch, holo-pixel, crt-retro, stat-counter, split-compare, quote-highlight, stickman, standard, or none), caption font/animation, color preset, SFX, and extra callouts. (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan when cuts[] exist, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
     }
   );
 
@@ -192,14 +207,7 @@ export function createVieditMcpServer(): McpServer {
         rtl,
         accentColor,
       });
-      await scaffoldHyperframeScene(projectDir, sceneId, {
-        html,
-        durationSec,
-      });
-      const rendered = await renderHyperframeScene(projectDir, sceneId);
-      return {
-        content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
-      };
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
     }
   );
 
@@ -214,9 +222,9 @@ export function createVieditMcpServer(): McpServer {
       subtitle: z.string().optional().describe("Optional supporting line"),
       icon: z.enum(STICKMAN_ICON_VALUES).optional(),
       effect: z
-        .enum(["rgb-glitch", "holo-pixel"])
+        .enum(["rgb-glitch", "holo-pixel", "crt-retro"])
         .optional()
-        .describe("WebGL shader preset: rgb-glitch (RGB split + wave) or holo-pixel (pixelate reveal + holographic shimmer)"),
+        .describe("WebGL shader preset: rgb-glitch, holo-pixel, or crt-retro"),
       style: z
         .enum(["boxed", "unboxed"])
         .optional()
@@ -255,14 +263,41 @@ export function createVieditMcpServer(): McpServer {
         rtl,
         accentColor,
       });
-      await scaffoldHyperframeScene(projectDir, sceneId, {
-        html,
-        durationSec,
-      });
-      const rendered = await renderHyperframeScene(projectDir, sceneId);
-      return {
-        content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
-      };
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
+    }
+  );
+
+  server.tool(
+    "render_motion_broll",
+    "Generate and render documentary-style motion B-roll / scratch scenes (stat-counter, split-compare, quote-highlight) into work/overlays/<sceneId>.webm.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      sceneId: z.string().describe("Unique identifier for the overlay scene"),
+      kind: z
+        .enum(["stat-counter", "split-compare", "quote-highlight"])
+        .describe("Motion B-roll template"),
+      title: z.string().describe("Primary label or card title"),
+      style: z.enum(["boxed", "unboxed"]).optional(),
+      placement: z.enum(["top", "center", "bottom-above-captions"]).optional(),
+      durationSec: z.number().positive().optional(),
+      rtl: z.boolean().optional(),
+      accentColor: z.string().optional(),
+      sourceTag: z.string().optional().describe("Optional source chip (e.g. study or report)"),
+      value: z.number().optional().describe("Target number for stat-counter"),
+      prefix: z.string().optional(),
+      suffix: z.string().optional(),
+      decimals: z.number().int().min(0).max(4).optional(),
+      leftLabel: z.string().optional(),
+      leftValue: z.string().optional(),
+      rightLabel: z.string().optional(),
+      rightValue: z.string().optional(),
+      quote: z.string().optional(),
+      highlightText: z.string().optional(),
+    },
+    async (args) => {
+      const { projectDir, sceneId, durationSec, ...opts } = args;
+      const html = buildMotionBrollHtml(sceneId, { ...opts, durationSec });
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
     }
   );
 

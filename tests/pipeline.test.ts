@@ -9,12 +9,17 @@ import {
   parseSilenceDetectOutput,
 } from "../src/ffmpeg.js";
 import {
+  buildMotionBrollHtml,
   buildStarterHyperframeHtml,
   buildStickmanBrollHtml,
   buildVfxOverlayHtml,
 } from "../src/hyperframes.js";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
-import { resolveProjectPaths, saveEditPlan } from "../src/project.js";
+import {
+  computeMinReadableSec,
+  resolveProjectPaths,
+  saveEditPlan,
+} from "../src/project.js";
 import { computeTotalFrames } from "../src/remotion/Root.js";
 import { EditPlanSchema } from "../src/types.js";
 
@@ -130,6 +135,13 @@ describe("Viedit core pipeline", () => {
     expect(unboxed).toContain("background: transparent;");
     expect(unboxed).toContain('dir="rtl"');
 
+    const crt = buildVfxOverlayHtml("vfx_crt", {
+      title: "Retro CRT",
+      effect: "crt-retro",
+      style: "unboxed",
+    });
+    expect(crt).toContain("uCrt");
+
     const boxed = buildVfxOverlayHtml("vfx_holo", {
       title: "Shader Reveal",
       effect: "holo-pixel",
@@ -183,5 +195,52 @@ describe("Viedit core pipeline", () => {
     } finally {
       await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("supports create-from-scratch plans without cuts and computes overlay duration", () => {
+    const plan = EditPlanSchema.parse({
+      backgroundColor: "#0f172a",
+      hyperframes: [{ sceneId: "intro_stat", startSec: 0, endSec: 4.5 }],
+      captions: [{ startSec: 0.5, endSec: 4.0, text: "أهلا بكم", rtl: true }],
+    });
+    expect(plan.cuts).toEqual([]);
+    expect(computeTotalFrames(plan)).toBe(135);
+    expect(() => EditPlanSchema.parse({})).toThrow();
+  });
+
+  it("generates documentary motion B-rolls and computes reading-time minimums", () => {
+    const stat = buildMotionBrollHtml("stat_90", {
+      kind: "stat-counter",
+      title: "نسبة القطن المطلوبة",
+      value: 90,
+      suffix: "%",
+      sourceTag: "نصيحة طبية",
+      placement: "center",
+    });
+    expect(stat).toContain('data-composition-id="stat_90"');
+    expect(stat).toContain("statNum");
+    expect(stat).toContain('dir="rtl"');
+
+    const split = buildMotionBrollHtml("cmp_1", {
+      kind: "split-compare",
+      title: "Comparison",
+      leftLabel: "Polyester",
+      leftValue: "High Heat",
+      rightLabel: "Cotton",
+      rightValue: "Breathable",
+    });
+    expect(split).toContain("halfBad");
+    expect(split).toContain("halfGood");
+
+    const quote = buildMotionBrollHtml("qt_1", {
+      kind: "quote-highlight",
+      title: "Study",
+      quote: "Fine particles reach deep into the lungs",
+      highlightText: "deep into the lungs",
+    });
+    expect(quote).toContain("hlBar");
+
+    expect(computeMinReadableSec("Hello world")).toBeGreaterThanOrEqual(1.2);
+    expect(computeMinReadableSec("这是一个长一点的中文字幕测试句子")).toBeGreaterThan(3.0);
   });
 });

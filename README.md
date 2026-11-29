@@ -5,10 +5,10 @@ High-quality video editing and rendering pipeline from raw takes, built on **Nod
 ## Features
 
 - **Low-Token Hybrid Prep & Strict Acting Verification:** Probes raw takes, removes dead air (`silencedetect`), filters short fragments (`< 0.75s`), marks retake-cluster keepers (`*` / `isLastInCluster`), renders zoomed `[START | ZOOM | END]` contact sheets (`contactSheets`), detects safe hook placement, and enforces `verify_cuts` (`work/thumbs/verify_cuts.jpg` + `performanceConfirmed`) before saving `EditPlan` so phone/script-reading takes aren't mixed into final cuts.
-- **Transparent HyperFrames Overlays & Stickman/VFX B-Rolls:** Renders agent-authored HTML/CSS/GSAP motion-graphic scenes, built-in 3-step animated stickman explainer B-rolls (`render_stickman_broll`), and `vfx-js` WebGL shader overlays in `boxed` or `unboxed` framing (`render_vfx_overlay`) to **WebM with VP9 alpha** (`work/overlays/<sceneId>.webm`), compositing them directly over talking-head footage.
-- **Animated RTL/LTR Captions & Bundled Fonts:** Includes `Playpen Sans Arabic`, `Cairo`, and `Markazi Text` in `assets/fonts/` with spring `pop`, `slide-up`, and `fade` animations.
-- **Hook & B-roll Sound Effects:** Built-in `whoosh-in`, `whoosh-out`, `pop`, and `shimmer` WAVs in `assets/sfx/` with `autoSfx` and timeline `sfx` events.
-- **One-Shot Creator Q&A:** MCP server instructions + checklist prompt the agent to align on hook position, overlay framing (`boxed` vs `unboxed`), `vfx-js` shader FX (`rgb-glitch` / `holo-pixel`), caption font/animation, color preset, and SFX in one turn.
+- **Transparent HyperFrames Overlays, Documentary B-Rolls & Scratch Mode:** Renders agent-authored HTML/CSS/GSAP scenes, 3-step stickman explainers (`render_stickman_broll`), documentary motion B-rolls (`render_motion_broll`: `stat-counter`, `split-compare`, `quote-highlight`), and `vfx-js` WebGL shader overlays (`render_vfx_overlay`: `rgb-glitch`, `holo-pixel`, `crt-retro`) to **WebM with VP9 alpha** (`work/overlays/<sceneId>.webm`) — usable both over recorded takes and in zero-footage create-from-scratch videos (`cuts: []`).
+- **Animated RTL/LTR Captions & Bundled Fonts:** Includes `Playpen Sans Arabic`, `Cairo`, and `Markazi Text` in `assets/fonts/` with spring `pop`, `slide-up`, and `fade` animations plus reading-time pacing warnings.
+- **Two-Pass Loudnorm & Procedural SFX:** Two-pass `-14 LUFS` audio mastering with true-peak limiting (`-1.6 dBFS`) plus 8 bundled WAVs in `assets/sfx/` (`whoosh-in`, `whoosh-out`, `pop`, `shimmer`, `tick`, `thump`, `ding`, `swoosh-soft`).
+- **One-Shot Creator Q&A:** MCP server instructions + checklist prompt the agent to align on mode (recorded vs scratch), hook position, overlay framing (`boxed` vs `unboxed`), B-roll/`vfx-js` presets, caption font/animation, color preset, and SFX in one turn.
 
 ## Documentation
 
@@ -16,9 +16,75 @@ High-quality video editing and rendering pipeline from raw takes, built on **Nod
 - [CLI.md](CLI.md) — Complete `viedit` CLI command reference
 - [AGENTS.md](AGENTS.md) — Agent workflow, conventions, and Windows/rendering rules
 
-## Easy First-Time Installation
+## Direct Install from GitHub URL (Any AI Agent)
 
-**Prerequisites:** Node.js `>= 22.0.0`
+**Prerequisites:** Node.js `>= 22.0.0` and Git
+
+You can connect **Viedit** as an MCP server directly from its GitHub repository URL without manually cloning it.
+
+### Option A — Zero-Clone `npx` MCP Config (Antigravity / Cursor / Windsurf / Claude Desktop)
+
+**macOS / Linux:**
+
+```json
+{
+  "mcpServers": {
+    "viedit": {
+      "command": "npx",
+      "args": ["-y", "-p", "git+https://github.com/moham3d/viedit.git", "viedit-mcp"]
+    }
+  }
+}
+```
+
+**Windows:**
+
+```json
+{
+  "mcpServers": {
+    "viedit": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "-p", "git+https://github.com/moham3d/viedit.git", "viedit-mcp"]
+    }
+  }
+}
+```
+
+*(First run compiles TypeScript, installs dependencies including `ffmpeg-static`/`ffprobe-static`, and downloads Remotion's `chrome-headless-shell` into the package's `.remotion` cache so your video folders stay clean.)*
+
+**Claude Code (one-liner):**
+
+```bash
+# macOS / Linux
+claude mcp add viedit -- npx -y -p git+https://github.com/moham3d/viedit.git viedit-mcp
+
+# Windows
+claude mcp add viedit -- cmd /c npx -y -p git+https://github.com/moham3d/viedit.git viedit-mcp
+```
+
+### Option B — Global Install from GitHub URL
+
+Install once globally so `viedit-mcp` and `viedit` are available everywhere without `npx` cold starts:
+
+```bash
+npm install -g git+https://github.com/moham3d/viedit.git
+```
+
+Then point any MCP client to `viedit-mcp`:
+
+```json
+{
+  "mcpServers": {
+    "viedit": {
+      "command": "viedit-mcp"
+    }
+  }
+}
+```
+
+On Windows, if your IDE cannot find `viedit-mcp` on `PATH`, use `"command": "cmd"` with `"args": ["/c", "viedit-mcp"]`.
+
+### Option C — Local Clone (Development & Offline Use)
 
 ```bash
 git clone https://github.com/moham3d/viedit.git
@@ -28,15 +94,13 @@ npm install
 
 `npm install` automatically:
 1. Installs all dependencies (including bundled `ffmpeg-static` and `ffprobe-static`).
-2. Downloads Remotion's `chrome-headless-shell` once into `viedit/.remotion` (via `postinstall`) so it never clutters your video project folders.
-3. Compiles TypeScript into `dist/`.
+2. Compiles TypeScript into `dist/` (via `prepare`).
+3. Downloads Remotion's `chrome-headless-shell` once into `viedit/.remotion` (via `postinstall`) so it never clutters your video project folders.
 
 *(Optional)* Run tests:
 ```bash
 npm test
 ```
-
-## MCP Setup (Antigravity / Claude / Cursor)
 
 Add `viedit` to your `mcp_config.json` (replace the path with your cloned folder):
 

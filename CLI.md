@@ -66,13 +66,30 @@ Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` 
 - `--kicker <text>` — Optional eyebrow label
 - `--subtitle <text>` — Optional subtitle text
 - `--icon <name>` — Icon name (`bottle,shredder,pot,shorts,chart,check,alert,spark`, default: `spark`)
-- `--effect <preset>` — `rgb-glitch` or `holo-pixel` (default: `rgb-glitch`)
+- `--effect <preset>` — `rgb-glitch`, `holo-pixel`, or `crt-retro` (default: `rgb-glitch`)
 - `--style <framing>` — `boxed` or `unboxed` (default: `unboxed`)
 - `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
 - `--duration <sec>` — Duration in seconds (default: `3.5`)
 
 ```bash
 npx viedit vfx-overlay "./my-video" vfx_hook --title "Key Insight" --effect "holo-pixel" --style "unboxed" --icon "spark"
+```
+
+### `motion-broll <projectDir> <sceneId>`
+Generate and render documentary motion B-roll or scratch-film scenes (`stat-counter`, `split-compare`, `quote-highlight`) into `work/overlays/<sceneId>.webm`.
+
+- `--kind <kind>` — `stat-counter`, `split-compare`, or `quote-highlight` (required)
+- `--title <title>` — Primary headline or stat label (required)
+- `--style <framing>` — `boxed` or `unboxed` (default: `boxed`)
+- `--placement <pos>` — `top`, `center`, or `bottom-above-captions` (default: `top`)
+- `--duration <sec>` — Duration in seconds (default: `4.0`)
+- `--source <tag>` — Optional source chip (for `stat-counter` / `quote-highlight`)
+- `--value <num>`, `--prefix <text>`, `--suffix <text>` — Number formatting for `stat-counter`
+- `--left-label`, `--left-value`, `--right-label`, `--right-value` — Panels for `split-compare`
+- `--quote <text>`, `--highlight <text>` — Quote & swept phrase for `quote-highlight`
+
+```bash
+npx viedit motion-broll "./my-video" stat_90 --kind stat-counter --title "Minimum Cotton" --value 90 --suffix "%" --source "Study"
 ```
 
 ### `verify-cuts <projectDir> <planJsonPath>`

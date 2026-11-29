@@ -9,7 +9,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "postinstall": "remotion browser ensure && tsc",
+    "prepare": "tsc",
+    "postinstall": "remotion browser ensure",
     "dev": "tsx src/cli.ts",
     "mcp": "tsx src/mcp.ts",
     "studio": "remotion studio src/remotion/index.ts",

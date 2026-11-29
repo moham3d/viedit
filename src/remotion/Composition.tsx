@@ -22,6 +22,7 @@ export interface VieditCompositionProps {
   resolvedBrolls: Record<string, string>;
   resolvedHyperframes: Record<string, string>;
   resolvedSfx?: ResolvedSfx[];
+  resolvedAudioTrack?: { url: string; startSec: number; volume: number } | null;
   fontUrls?: Record<string, string>;
 }
 
@@ -47,6 +48,7 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
   resolvedBrolls,
   resolvedHyperframes,
   resolvedSfx = [],
+  resolvedAudioTrack = null,
   fontUrls = {},
 }) => {
   const { fps } = useVideoConfig();
@@ -63,33 +65,35 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
   const filterCss = COLOR_FILTERS[plan.colorPreset] ?? "none";
 
   return (
-    <AbsoluteFill style={{ backgroundColor: "#000000" }}>
-      {/* Main talking-head cuts */}
-      <AbsoluteFill style={{ filter: filterCss }}>
-        {scheduledCuts.map(({ cut, from, durationInFrames }, idx) => {
-          const src = resolvedClips[cut.clip] ?? cut.clip;
-          return (
-            <Sequence
-              key={`cut-${idx}-${cut.clip}`}
-              from={from}
-              durationInFrames={durationInFrames}
-            >
-              <OffthreadVideo
-                src={src}
-                startFrom={Math.round(cut.startSec * fps)}
-                endAt={Math.round(cut.endSec * fps)}
-                playbackRate={cut.speed}
-                volume={cut.volume}
-                style={{
-                  width: "100%",
-                  height: "100%",
-                  objectFit: "cover",
-                }}
-              />
-            </Sequence>
-          );
-        })}
-      </AbsoluteFill>
+    <AbsoluteFill style={{ background: plan.backgroundColor ?? "#000000" }}>
+      {/* Main talking-head cuts (omitted in create-from-scratch mode when cuts is empty) */}
+      {scheduledCuts.length > 0 ? (
+        <AbsoluteFill style={{ filter: filterCss }}>
+          {scheduledCuts.map(({ cut, from, durationInFrames }, idx) => {
+            const src = resolvedClips[cut.clip] ?? cut.clip;
+            return (
+              <Sequence
+                key={`cut-${idx}-${cut.clip}`}
+                from={from}
+                durationInFrames={durationInFrames}
+              >
+                <OffthreadVideo
+                  src={src}
+                  startFrom={Math.round(cut.startSec * fps)}
+                  endAt={Math.round(cut.endSec * fps)}
+                  playbackRate={cut.speed}
+                  volume={cut.volume}
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    objectFit: "cover",
+                  }}
+                />
+              </Sequence>
+            );
+          })}
+        </AbsoluteFill>
+      ) : null}
 
       {/* B-roll overlays */}
       {plan.brolls.map((broll, idx) => {
@@ -204,6 +208,13 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
             </Sequence>
           );
         })}
+
+      {/* Optional full audio track (voiceover/music bed for create-from-scratch videos) */}
+      {resolvedAudioTrack ? (
+        <Sequence from={Math.max(0, Math.round(resolvedAudioTrack.startSec * fps))}>
+          <Audio src={resolvedAudioTrack.url} volume={resolvedAudioTrack.volume} />
+        </Sequence>
+      ) : null}
 
       {/* Sound effects (hooks, B-rolls, custom) */}
       {resolvedSfx.map((fx, idx) => {

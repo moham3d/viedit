@@ -91,7 +91,11 @@ async function startLocalMediaServer(
                 ? "audio/wav"
                 : ext === ".mp3"
                   ? "audio/mpeg"
-                  : ext === ".png"
+                  : ext === ".m4a"
+                    ? "audio/mp4"
+                    : ext === ".ogg"
+                      ? "audio/ogg"
+                      : ext === ".png"
                     ? "image/png"
                     : ext === ".jpg" || ext === ".jpeg"
                       ? "image/jpeg"
@@ -199,6 +203,7 @@ function resolveSfxPath(asset: string, rootDir: string): string | null {
   const candidates = [
     path.join(rootDir, asset),
     path.join(rootDir, "sfx", asset),
+    path.join(rootDir, "audio", asset),
     path.join(sfxDir, asset),
     path.join(sfxDir, `${asset}.wav`),
     path.join(sfxDir, `${asset}.mp3`),
@@ -292,6 +297,20 @@ export async function renderProject(
     }
   });
 
+  let audioTrackConfig: { key: string; startSec: number; volume: number } | null = null;
+  if (plan.audioTrack) {
+    const trackPath = resolveSfxPath(plan.audioTrack.asset, paths.rootDir);
+    if (!trackPath) {
+      throw new Error(`Audio track not found: ${plan.audioTrack.asset}`);
+    }
+    sfxFileMap.audio_track = trackPath;
+    audioTrackConfig = {
+      key: "audio_track",
+      startSec: plan.audioTrack.startSec,
+      volume: plan.audioTrack.volume,
+    };
+  }
+
   // 4. Bundle & render with Remotion
   const entryPoint = resolveRemotionEntry();
   const serveUrl = await bundle({ entryPoint });
@@ -312,6 +331,13 @@ export async function renderProject(
       atSec: s.atSec,
       volume: s.volume,
     })),
+    resolvedAudioTrack: audioTrackConfig
+      ? {
+          url: sfxServer.urlMap[audioTrackConfig.key],
+          startSec: audioTrackConfig.startSec,
+          volume: audioTrackConfig.volume,
+        }
+      : null,
     fontUrls: fontServer.urlMap,
   };
 

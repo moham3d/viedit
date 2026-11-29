@@ -109,22 +109,40 @@ export const AutoSfxSchema = z.object({
 
 export type AutoSfx = z.infer<typeof AutoSfxSchema>;
 
-export const EditPlanSchema = z.object({
-  width: z.number().int().positive().default(1080),
-  height: z.number().int().positive().default(1920),
-  fps: z.number().int().positive().default(30),
-  colorPreset: ColorPresetSchema.default("none"),
-  normalizeAudio: z.boolean().default(true),
-  cuts: z.array(TakeCutSchema).min(1),
-  brolls: z.array(BrollOverlaySchema).default([]),
-  hyperframes: z.array(HyperframeOverlaySchema).default([]),
-  captions: z.array(CaptionSegmentSchema).default([]),
-  captionStyle: CaptionStyleSchema.optional(),
-  sfx: z.array(SfxEventSchema).default([]),
-  autoSfx: AutoSfxSchema.optional(),
-  qrUrl: z.string().url().optional(),
-  cutsVerified: z.boolean().optional(),
+export const AudioTrackSchema = z.object({
+  asset: z.string().min(1),
+  startSec: z.number().nonnegative().default(0),
+  volume: z.number().min(0).max(2).default(1),
 });
+
+export type AudioTrack = z.infer<typeof AudioTrackSchema>;
+
+export const EditPlanSchema = z
+  .object({
+    width: z.number().int().positive().default(1080),
+    height: z.number().int().positive().default(1920),
+    fps: z.number().int().positive().default(30),
+    backgroundColor: z.string().default("#000000"),
+    colorPreset: ColorPresetSchema.default("none"),
+    normalizeAudio: z.boolean().default(true),
+    cuts: z.array(TakeCutSchema).default([]),
+    brolls: z.array(BrollOverlaySchema).default([]),
+    hyperframes: z.array(HyperframeOverlaySchema).default([]),
+    captions: z.array(CaptionSegmentSchema).default([]),
+    captionStyle: CaptionStyleSchema.optional(),
+    sfx: z.array(SfxEventSchema).default([]),
+    autoSfx: AutoSfxSchema.optional(),
+    audioTrack: AudioTrackSchema.optional(),
+    qrUrl: z.string().url().optional(),
+    cutsVerified: z.boolean().optional(),
+  })
+  .refine(
+    (p) => p.cuts.length > 0 || p.brolls.length > 0 || p.hyperframes.length > 0,
+    {
+      message:
+        "EditPlan must include at least one cut, broll, or hyperframe scene.",
+    }
+  );
 
 export type EditPlan = z.infer<typeof EditPlanSchema>;
 

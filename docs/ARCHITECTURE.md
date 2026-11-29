@@ -63,15 +63,17 @@ my_video_project/
 | `width` | `number` | `1080` | Output width in pixels |
 | `height` | `number` | `1920` | Output height in pixels |
 | `fps` | `number` | `30` | Output frame rate |
+| `backgroundColor` | `string` | `"#000000"` | Root CSS background (hex or gradient for create-from-scratch mode) |
 | `colorPreset` | `"none" \| "clean" \| "warm" \| "cinematic" \| "crisp" \| "bw"` | `"none"` | CSS filter preset applied to main cuts |
-| `normalizeAudio` | `boolean` | `true` | Normalize audio during prep |
-| `cuts` | `TakeCut[]` | *(required, min 1)* | Ordered timeline cuts from raw takes |
+| `normalizeAudio` | `boolean` | `true` | Two-pass `-14 LUFS` audio normalization with true-peak limiter |
+| `cuts` | `TakeCut[]` | `[]` | Ordered timeline cuts (optional when `brolls` or `hyperframes` are supplied) |
 | `brolls` | `BrollOverlay[]` | `[]` | B-roll video/image overlays |
 | `hyperframes` | `HyperframeOverlay[]` | `[]` | Transparent HyperFrames overlay scenes |
 | `captions` | `CaptionSegment[]` | `[]` | Timeline captions (supports `rtl` and `words[]`) |
 | `captionStyle` | `CaptionStyle` | *(optional)* | Font, animation, position, size, colors |
 | `sfx` | `SfxEvent[]` | `[]` | Manual SFX events (`asset`, `atSec`, `volume`) |
 | `autoSfx` | `AutoSfx` | *(optional)* | Automatic SFX on hook in/out and B-roll in |
+| `audioTrack` | `AudioTrack` | *(optional)* | Optional full voiceover/music bed (`asset`, `startSec`, `volume`) |
 | `qrUrl` | `string` (URI) | *(optional)* | Optional QR reference URL |
 
 ### `cuts` Item (`TakeCutSchema`)
@@ -152,7 +154,8 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `index_brolls` | List and probe B-roll videos and images in a directory |
 | `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm` |
 | `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
-| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` or `unboxed`) into `work/overlays/<sceneId>.webm` |
+| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay (`rgb-glitch`, `holo-pixel`, `crt-retro`) into `work/overlays/<sceneId>.webm` |
+| `render_motion_broll` | Generate and render documentary motion B-rolls (`stat-counter`, `split-compare`, `quote-highlight`) into `work/overlays/<sceneId>.webm` |
 | `verify_cuts` | Render `work/thumbs/verify_cuts.jpg` (`[START \| ZOOM \| END]` per cut) and check duration, subject visibility, and retake clusters |
 | `save_edit_plan` | Validate, enforce strict cut verification (`performanceConfirmed` / `cutsVerified`) when raw clips exist, and save `EditPlan` JSON to `work/edit_plan.json` |
 | `render_video` | Render `output/final.mp4` using Remotion + transparent WebM overlays + animated captions + SFX |

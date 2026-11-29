@@ -413,17 +413,60 @@ export async function verifyProjectCuts(
   };
 }
 
+const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/**
+ * Compute minimum comfortable on-screen reading duration in seconds
+ * (adapted from lemo-opuscar readcheck: CJK/4.5 + other non-space/15 + 1.0s pad).
+ */
+export function computeMinReadableSec(
+  text: string,
+  options?: { padSec?: number; minSec?: number }
+): number {
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    if (/\s/.test(ch)) continue;
+    if (CJK_RE.test(ch)) cjk++;
+    else other++;
+  }
+  const padSec = options?.padSec ?? 1.0;
+  const minSec = options?.minSec ?? 1.2;
+  if (cjk === 0 && other === 0) return minSec;
+  return Number(Math.max(minSec, cjk / 4.5 + other / 15 + padSec).toFixed(2));
+}
+
+export function checkPlanReadability(plan: EditPlan): string[] {
+  const warnings: string[] = [];
+  plan.captions.forEach((c, idx) => {
+    const dur = c.endSec - c.startSec;
+    const minNeeded = computeMinReadableSec(c.text, { padSec: 0.4, minSec: 0.8 });
+    if (dur < minNeeded * 0.75) {
+      warnings.push(
+        `Caption #${idx + 1} (${dur.toFixed(2)}s) may flash too fast for "${c.text.slice(0, 28)}" (recommended >= ${minNeeded}s).`
+      );
+    }
+  });
+  return warnings;
+}
+
 export async function saveEditPlan(
   projectDir: string,
   rawPlan: unknown,
   options?: { strict?: boolean }
-): Promise<{ editPlanPath: string; plan: EditPlan; verification?: CutVerificationReport }> {
+): Promise<{
+  editPlanPath: string;
+  plan: EditPlan;
+  verification?: CutVerificationReport;
+  readabilityWarnings: string[];
+}> {
   const paths = resolveProjectPaths(projectDir);
   await fs.promises.mkdir(paths.workDir, { recursive: true });
 
   const plan = EditPlanSchema.parse(rawPlan);
   const rawClips = await discoverRawClips(paths);
-  const shouldVerify = options?.strict ?? rawClips.length > 0;
+  const shouldVerify =
+    plan.cuts.length > 0 && (options?.strict ?? rawClips.length > 0);
 
   let verification: CutVerificationReport | undefined;
   if (shouldVerify) {
@@ -446,13 +489,15 @@ export async function saveEditPlan(
     }
   }
 
+  const readabilityWarnings = checkPlanReadability(plan);
+
   await fs.promises.writeFile(
     paths.editPlanPath,
     JSON.stringify(plan, null, 2),
     "utf8"
   );
 
-  return { editPlanPath: paths.editPlanPath, plan, verification };
+  return { editPlanPath: paths.editPlanPath, plan, verification, readabilityWarnings };
 }
 
 export async function loadEditPlan(projectDir: string): Promise<EditPlan> {
