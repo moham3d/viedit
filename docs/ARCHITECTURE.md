@@ -15,9 +15,9 @@ Raw Takes (MP4/MOV) + B-rolls + script.txt
    └─ detectSafeHookPlacement() → "top" | "bottom-above-captions"
    │
    ▼  One-Shot Creator Q&A (MCP / Agent)
-   ├─ Hook placement, caption font & animation, color preset, SFX
+   ├─ Hook placement, overlay framing (boxed/unboxed), vfx-js FX, captions, color, SFX
    │
-   ▼  render_hyperframe_scene (HyperFrames + GSAP)
+   ▼  render_hyperframe_scene / render_stickman_broll / render_vfx_overlay
    └─ work/overlays/<sceneId>.webm (VP9 + alpha transparency)
    │
    ▼  save_edit_plan
@@ -125,10 +125,10 @@ HyperFrames scenes are rendered via `node_modules/hyperframes/bin/hyperframes.mj
    - `data-composition-id="<sceneId>"` and `data-duration="<sec>"` on the root wrapper
    - Register GSAP timeline on `window.__timelines["<sceneId>"] = tl`
 3. **Motion blur (optional):** Add `data-motion-blur="on" data-motion-blur-shutter="220"` on the root element (and `data-motion-blur="off"` on elements that rotate/scale in 3D).
-4. **Offline Arabic fonts:** Copy `cairo-arabic.woff2` (or `PlaypenSansArabic[wght].ttf` / `MarkaziText[wght].ttf`) into `<sceneDir>/assets/fonts/` and load via `@font-face`.
+4. **Offline Arabic fonts & local `vfx-js`:** `scaffoldHyperframeScene()` copies `cairo-arabic.woff2` into `<sceneDir>/assets/fonts/` and `@vfx-js/core` ESM modules into `<sceneDir>/assets/vendor/vfx-core/`. Use `./assets/vendor/vfx-core/index.js` with GSAP-driven uniforms (`uTime`, `uGlitch` / `uPixel`) and `vfx.update(target)` inside `tl` `onUpdate` so WebGL shaders render deterministically offline.
 5. **Safe placement:** Use `hookPlacement.recommendedPlacement` from `prepare_hybrid_pack`:
    - `"bottom-above-captions"` (`bottom: 400px`) when the speaker's face is in the upper third.
-   - `"top"` (`top: 160px`) when the upper third is clear.
+   - `"top"` (`top: 160px`, or `56px–90px` for `vfx-js` overlays) when the upper third is clear.
 
 ---
 
@@ -152,6 +152,7 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `index_brolls` | List and probe B-roll videos and images in a directory |
 | `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm` |
 | `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
+| `render_vfx_overlay` | Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` or `unboxed`) into `work/overlays/<sceneId>.webm` |
 | `save_edit_plan` | Validate and save `EditPlan` JSON to `work/edit_plan.json` |
 | `render_video` | Render `output/final.mp4` using Remotion + transparent WebM overlays + animated captions + SFX |
 

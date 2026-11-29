@@ -303,6 +303,283 @@ export function buildStickmanBrollHtml(
 `;
 }
 
+export type VfxOverlayEffect = "rgb-glitch" | "holo-pixel";
+export type VfxOverlayStyle = "boxed" | "unboxed";
+
+export interface VfxOverlayOptions {
+  title: string;
+  kicker?: string;
+  subtitle?: string;
+  icon?: StickmanIcon;
+  effect?: VfxOverlayEffect;
+  style?: VfxOverlayStyle;
+  placement?: "top" | "bottom-above-captions";
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  rtl?: boolean;
+  accentColor?: string;
+}
+
+function getVfxShaderConfig(effect: VfxOverlayEffect): {
+  frag: string;
+  uniformName: "uGlitch" | "uPixel";
+  overflow: number;
+  startVal: number;
+  midVal: number;
+  endVal: number;
+} {
+  if (effect === "holo-pixel") {
+    return {
+      uniformName: "uPixel",
+      overflow: 32,
+      startVal: 1.0,
+      midVal: 0.0,
+      endVal: 0.85,
+      frag: `
+      precision highp float;
+      uniform sampler2D src;
+      uniform vec2 resolution;
+      uniform vec2 offset;
+      uniform float uTime;
+      uniform float uPixel;
+      out vec4 outColor;
+
+      void main() {
+        vec2 uv = (gl_FragCoord.xy - offset) / resolution;
+        float cells = mix(172.0, 11.0, clamp(uPixel, 0.0, 1.0));
+        vec2 puv = floor(uv * cells) / cells;
+        vec4 col = texture(src, puv);
+
+        float sweep = smoothstep(0.20, 0.0, abs((uv.x + uv.y * 0.6) - fract(uTime * 0.55) * 2.2 + 0.3));
+        vec3 holo = col.rgb + vec3(0.30, 0.72, 1.0) * sweep * 0.65 * col.a;
+        float scan = 0.92 + 0.08 * sin(uv.y * 140.0 + uTime * 8.0);
+        outColor = vec4(holo * scan, col.a);
+      }`,
+    };
+  }
+
+  return {
+    uniformName: "uGlitch",
+    overflow: 40,
+    startVal: 1.0,
+    midVal: 0.2,
+    endVal: 0.95,
+    frag: `
+      precision highp float;
+      uniform sampler2D src;
+      uniform vec2 resolution;
+      uniform vec2 offset;
+      uniform float uTime;
+      uniform float uGlitch;
+      out vec4 outColor;
+
+      float hash(float n) { return fract(sin(n) * 43758.5453123); }
+
+      void main() {
+        vec2 uv = (gl_FragCoord.xy - offset) / resolution;
+        float band = floor(uv.y * 18.0);
+        float noise = hash(band + floor(uTime * 18.0));
+        float burst = step(0.70, noise) * uGlitch;
+        float shift = (hash(band * 3.1 + floor(uTime * 12.0)) - 0.5) * 0.09 * burst;
+        float wave = sin(uv.y * 16.0 + uTime * 5.0) * 0.01;
+
+        vec2 uvR = uv + vec2(shift + wave + 0.016 * uGlitch, 0.0);
+        vec2 uvG = uv + vec2(shift + wave, 0.0);
+        vec2 uvB = uv + vec2(shift + wave - 0.016 * uGlitch, 0.0);
+
+        float r = texture(src, uvR).r;
+        float g = texture(src, uvG).g;
+        float b = texture(src, uvB).b;
+        float a = max(max(texture(src, uvR).a, texture(src, uvG).a), texture(src, uvB).a);
+        float scan = 0.90 + 0.10 * sin(uv.y * 150.0);
+        outColor = vec4(vec3(r, g, b) * scan, a);
+      }`,
+  };
+}
+
+/**
+ * Generates a transparent HyperFrames HTML scene combining GSAP timelines with
+ * deterministic vfx-js WebGL shaders on an SVG visual, in either boxed or unboxed framing.
+ */
+export function buildVfxOverlayHtml(
+  sceneId: string,
+  options: VfxOverlayOptions
+): string {
+  const width = options.width ?? 1080;
+  const height = options.height ?? 1920;
+  const fps = options.fps ?? 30;
+  const durationSec = Math.max(1.2, options.durationSec ?? 3.5);
+  const effect: VfxOverlayEffect = options.effect ?? "rgb-glitch";
+  const style: VfxOverlayStyle = options.style ?? "unboxed";
+  const isBoxed = style === "boxed";
+  const accent =
+    options.accentColor ?? (effect === "holo-pixel" ? "#38BDF8" : "#FACC15");
+  const isRtl =
+    options.rtl ??
+    /[\u0600-\u06FF]/.test(
+      `${options.title} ${options.kicker ?? ""} ${options.subtitle ?? ""}`
+    );
+  const posCss =
+    options.placement === "bottom-above-captions"
+      ? "bottom: 380px;"
+      : isBoxed
+        ? "top: 90px;"
+        : "top: 56px;";
+
+  const shaderCfg = getVfxShaderConfig(effect);
+  const kickerText =
+    options.kicker ??
+    (effect === "holo-pixel" ? "HOLO SHADER" : "GLITCH OVERLAY");
+  const tOut = +Math.max(0.5, durationSec - 0.35).toFixed(2);
+  const tOutFx = +Math.max(0.35, durationSec - 0.65).toFixed(2);
+
+  const containerCss = isBoxed
+    ? `position: absolute;
+      left: 84px;
+      right: 84px;
+      ${posCss}
+      padding: 24px 34px;
+      border-radius: 26px;
+      background: ${effect === "holo-pixel" ? "linear-gradient(135deg, rgba(10, 18, 30, 0.90), rgba(15, 32, 48, 0.86))" : "linear-gradient(145deg, rgba(16, 15, 13, 0.90), rgba(34, 24, 14, 0.88))"};
+      border: 2px solid ${accent};
+      box-shadow: 0 22px 54px rgba(0, 0, 0, 0.55);`
+    : `position: absolute;
+      left: 72px;
+      right: 72px;
+      ${posCss}
+      background: transparent;`;
+
+  return `<!DOCTYPE html>
+<html lang="${isRtl ? "ar" : "en"}" dir="${isRtl ? "rtl" : "ltr"}">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=${width}, initial-scale=1.0" />
+  <title>${escapeHtml(sceneId)}</title>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <style>
+    @font-face {
+      font-family: "Cairo";
+      src: url("assets/fonts/cairo-arabic.woff2") format("woff2");
+      font-weight: 200 1000;
+      unicode-range: U+0600-06FF, U+FE70-FEFF, U+200C-200F;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: ${width}px;
+      height: ${height}px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Cairo", system-ui, -apple-system, sans-serif;
+    }
+    .comp { position: relative; width: ${width}px; height: ${height}px; }
+    .overlay-wrap {
+      ${containerCss}
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      opacity: 0;
+      transform: translateY(-20px) scale(0.94);
+    }
+    #vfx-target {
+      width: 176px;
+      height: 176px;
+      flex-shrink: 0;
+      display: block;
+      filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.72));
+    }
+    .meta { display: flex; flex-direction: column; gap: 6px; }
+    .kicker {
+      display: inline-block;
+      align-self: flex-start;
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      ${isBoxed ? `padding: 5px 16px; border-radius: 999px; background: ${accent}; color: #0b111a;` : `color: ${accent}; text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 20px rgba(0, 0, 0, 0.75);`}
+    }
+    .title {
+      font-size: ${isBoxed ? 40 : 46}px;
+      font-weight: 900;
+      line-height: 1.15;
+      color: #ffffff;
+      ${isBoxed ? "" : "-webkit-text-stroke: 1.5px rgba(0, 0, 0, 0.55);"}
+      text-shadow: 0 4px 18px rgba(0, 0, 0, 0.92), 0 2px 6px rgba(0, 0, 0, 0.95);
+    }
+    .sub {
+      font-size: 24px;
+      font-weight: 700;
+      color: #e2e8f0;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95);
+    }
+  </style>
+</head>
+<body data-fps="${fps}" data-duration="${durationSec}">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}">
+    <div class="overlay-wrap" id="wrap" data-start="0" data-duration="${durationSec}">
+      <svg id="vfx-target" viewBox="20 55 180 175" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="110" cy="142" r="78" fill="${effect === "holo-pixel" ? "rgba(56,189,248,0.18)" : "rgba(250,204,21,0.18)"}" stroke="${accent}" stroke-width="3.5" stroke-dasharray="12 7" />
+        ${renderBeatGlyph(options.icon ?? "spark", 110, accent)}
+      </svg>
+      <div class="meta">
+        <div class="kicker">${escapeHtml(kickerText)}</div>
+        <div class="title">${escapeHtml(options.title)}</div>
+        ${options.subtitle ? `<div class="sub">${escapeHtml(options.subtitle)}</div>` : ""}
+      </div>
+    </div>
+  </div>
+  <script type="module">
+    import { VFX } from "./assets/vendor/vfx-core/index.js";
+
+    const state = { uTime: 0, fx: ${shaderCfg.startVal} };
+    const frag = ${JSON.stringify(shaderCfg.frag)};
+
+    const vfx = new VFX();
+    const target = document.getElementById("vfx-target");
+    vfx.add(target, {
+      shader: frag,
+      overflow: ${shaderCfg.overflow},
+      uniforms: {
+        uTime: () => state.uTime,
+        ${shaderCfg.uniformName}: () => state.fx,
+      },
+    });
+
+    const tl = gsap.timeline({
+      onUpdate: () => {
+        state.uTime = tl.time();
+        try { vfx.update(target); } catch {}
+      },
+    });
+
+    tl.to("#wrap", { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "back.out(1.4)" }, 0)
+      .to(state, { fx: ${shaderCfg.midVal}, duration: 0.65, ease: "power2.out" }, 0.08)
+      .to(state, { fx: ${shaderCfg.endVal}, duration: 0.28, ease: "power2.in" }, ${tOutFx})
+      .to("#wrap", { opacity: 0, y: -18, scale: 0.95, duration: 0.35, ease: "power2.in" }, ${tOut});
+
+    window.__timelines = window.__timelines || {};
+    window.__timelines[${JSON.stringify(sceneId)}] = tl;
+  </script>
+</body>
+</html>
+`;
+}
+
+async function copyJsTree(srcDir: string, destDir: string): Promise<void> {
+  await fs.promises.mkdir(destDir, { recursive: true });
+  const entries = await fs.promises.readdir(srcDir, { withFileTypes: true });
+  for (const entry of entries) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      await copyJsTree(srcPath, destPath);
+    } else if (entry.name.endsWith(".js")) {
+      await fs.promises.copyFile(srcPath, destPath);
+    }
+  }
+}
+
 export async function scaffoldHyperframeScene(
   projectDir: string,
   sceneId: string,
@@ -317,17 +594,17 @@ export async function scaffoldHyperframeScene(
     options?.html ?? buildStarterHyperframeHtml(sceneId, options);
   await fs.promises.writeFile(htmlPath, content, "utf8");
 
-  const pkgFont = path.resolve(
-    path.dirname(fileURLToPath(import.meta.url)),
-    "..",
-    "assets",
-    "fonts",
-    "cairo-arabic.woff2"
-  );
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const pkgFont = path.join(pkgRoot, "assets", "fonts", "cairo-arabic.woff2");
   if (fs.existsSync(pkgFont)) {
     const targetFont = path.join(sceneDir, "assets", "fonts", "cairo-arabic.woff2");
     await fs.promises.mkdir(path.dirname(targetFont), { recursive: true });
     await fs.promises.copyFile(pkgFont, targetFont);
+  }
+
+  const vfxEsmDir = path.join(pkgRoot, "node_modules", "@vfx-js", "core", "lib", "esm");
+  if (fs.existsSync(vfxEsmDir)) {
+    await copyJsTree(vfxEsmDir, path.join(sceneDir, "assets", "vendor", "vfx-core"));
   }
 
   return { sceneDir, htmlPath };

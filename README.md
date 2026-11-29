@@ -5,10 +5,10 @@ High-quality video editing and rendering pipeline from raw takes, built on **Nod
 ## Features
 
 - **Low-Token Hybrid Prep:** Probes raw takes, removes dead air (`silencedetect`), normalizes audio (`afftdn` + `-14 LUFS`), packs `work/hybrid_speech.mp3` + 4×4 timestamped speech-segment contact sheets (`contactSheets`), and detects safe hook placement (`top` vs `bottom-above-captions`) to avoid covering the speaker's face.
-- **Transparent HyperFrames Overlays & Stickman B-Rolls:** Renders agent-authored HTML/CSS/GSAP motion-graphic scenes and built-in 3-step animated stickman explainer B-rolls (`render_stickman_broll`) to **WebM with VP9 alpha** (`work/overlays/<sceneId>.webm`), compositing them directly over talking-head footage.
+- **Transparent HyperFrames Overlays & Stickman/VFX B-Rolls:** Renders agent-authored HTML/CSS/GSAP motion-graphic scenes, built-in 3-step animated stickman explainer B-rolls (`render_stickman_broll`), and `vfx-js` WebGL shader overlays in `boxed` or `unboxed` framing (`render_vfx_overlay`) to **WebM with VP9 alpha** (`work/overlays/<sceneId>.webm`), compositing them directly over talking-head footage.
 - **Animated RTL/LTR Captions & Bundled Fonts:** Includes `Playpen Sans Arabic`, `Cairo`, and `Markazi Text` in `assets/fonts/` with spring `pop`, `slide-up`, and `fade` animations.
 - **Hook & B-roll Sound Effects:** Built-in `whoosh-in`, `whoosh-out`, `pop`, and `shimmer` WAVs in `assets/sfx/` with `autoSfx` and timeline `sfx` events.
-- **One-Shot Creator Q&A:** MCP server instructions + checklist prompt the agent to align on hook position, caption font/animation, color preset, and SFX in one turn.
+- **One-Shot Creator Q&A:** MCP server instructions + checklist prompt the agent to align on hook position, overlay framing (`boxed` vs `unboxed`), `vfx-js` shader FX (`rgb-glitch` / `holo-pixel`), caption font/animation, color preset, and SFX in one turn.
 
 ## Documentation
 
@@ -59,6 +59,8 @@ On Windows, if `node` is not on your IDE's `PATH`, use `"C:\\Program Files\\node
 npx viedit prepare <projectDir>
 npx viedit prepare-hybrid <projectDir>
 npx viedit hyperframe <projectDir> <sceneId> --html <scene.html>
+npx viedit stickman-broll <projectDir> <sceneId> --title "How It Works" --beats "Step 1,Step 2,Step 3"
+npx viedit vfx-overlay <projectDir> <sceneId> --title "Key Insight" --effect holo-pixel --style unboxed
 npx viedit render <projectDir>
 npm run studio
 ```

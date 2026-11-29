@@ -8,7 +8,9 @@ import {
 import {
   buildStarterHyperframeHtml,
   buildStickmanBrollHtml,
+  buildVfxOverlayHtml,
 } from "../src/hyperframes.js";
+import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import { resolveProjectPaths } from "../src/project.js";
 import { computeTotalFrames } from "../src/remotion/Root.js";
 import { EditPlanSchema } from "../src/types.js";
@@ -109,5 +111,41 @@ describe("Viedit core pipeline", () => {
     expect(html).toContain("رحلة البلاستيك");
     expect(html).toContain("تسييح");
     expect(html).toContain('dir="rtl"');
+  });
+
+  it("generates transparent vfx-js overlays in boxed and unboxed framing", () => {
+    const unboxed = buildVfxOverlayHtml("vfx_glitch", {
+      title: "معلومة سريعة",
+      effect: "rgb-glitch",
+      style: "unboxed",
+      icon: "spark",
+      durationSec: 3.5,
+    });
+    expect(unboxed).toContain('data-composition-id="vfx_glitch"');
+    expect(unboxed).toContain("./assets/vendor/vfx-core/index.js");
+    expect(unboxed).toContain("uGlitch");
+    expect(unboxed).toContain("background: transparent;");
+    expect(unboxed).toContain('dir="rtl"');
+
+    const boxed = buildVfxOverlayHtml("vfx_holo", {
+      title: "Shader Reveal",
+      effect: "holo-pixel",
+      style: "boxed",
+      placement: "bottom-above-captions",
+      icon: "chart",
+      durationSec: 3.2,
+    });
+    expect(boxed).toContain('data-composition-id="vfx_holo"');
+    expect(boxed).toContain("uPixel");
+    expect(boxed).toContain("bottom: 380px;");
+    expect(boxed).toContain("border-radius: 26px;");
+  });
+
+  it("includes overlay framing and vfx-js shader options in creator Q&A checklist", () => {
+    const joined = CREATOR_QA_CHECKLIST.join("\n");
+    expect(joined).toContain("boxed");
+    expect(joined).toContain("unboxed");
+    expect(joined).toContain("rgb-glitch");
+    expect(joined).toContain("holo-pixel");
   });
 });

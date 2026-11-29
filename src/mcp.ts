@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import {
   buildStickmanBrollHtml,
+  buildVfxOverlayHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
 } from "./hyperframes.js";
@@ -16,8 +17,21 @@ import {
 import { renderProject } from "./render.js";
 import { EditPlanSchema } from "./types.js";
 
-const CREATOR_QA_CHECKLIST = [
+const STICKMAN_ICON_VALUES = [
+  "bottle",
+  "shredder",
+  "pot",
+  "shorts",
+  "chart",
+  "check",
+  "alert",
+  "spark",
+] as const;
+
+export const CREATOR_QA_CHECKLIST = [
   "Hook/overlay position: top safe zone, bottom (above captions), or none?",
+  "Overlay framing: boxed (dark glass card), unboxed (borderless floating), or both?",
+  "Visual / B-roll shader FX (vfx-js): rgb-glitch (RGB glitch + wave), holo-pixel (pixelate reveal + holographic shimmer), stickman (3-step explainer), standard (GSAP only), or none?",
   "Caption font: playpen (casual Arabic), cairo (modern geometric), markazi (editorial), or system?",
   "Caption animation & position: pop / slide-up / fade, at bottom / center / top?",
   "Color preset: clean, warm, cinematic, crisp, bw, or none?",
@@ -33,7 +47,7 @@ export function createVieditMcpServer(): McpServer {
     },
     {
       instructions:
-        "When editing a video with viedit, after prepare_project or prepare_hybrid_pack, run a concise one-shot Q&A with the creator (using ask_question or a single grouped message) covering hook position, caption font/animation, color preset, SFX on hooks/B-rolls, and any extra callouts before calling save_edit_plan and render_video.",
+        "When editing a video with viedit, after prepare_project or prepare_hybrid_pack, run a concise one-shot Q&A with the creator (using ask_question or a single grouped message) covering hook position, overlay framing (boxed vs unboxed), visual/B-roll shader FX (rgb-glitch, holo-pixel, stickman, standard, or none), caption font/animation, color preset, SFX on hooks/B-rolls, and any extra callouts before calling save_edit_plan and render_video.",
     }
   );
 
@@ -145,18 +159,7 @@ export function createVieditMcpServer(): McpServer {
           z.object({
             label: z.string(),
             stepText: z.string().optional(),
-            icon: z
-              .enum([
-                "bottle",
-                "shredder",
-                "pot",
-                "shorts",
-                "chart",
-                "check",
-                "alert",
-                "spark",
-              ])
-              .optional(),
+            icon: z.enum(STICKMAN_ICON_VALUES).optional(),
           })
         )
         .min(1)
@@ -183,6 +186,69 @@ export function createVieditMcpServer(): McpServer {
       const html = buildStickmanBrollHtml(sceneId, {
         title,
         beats,
+        placement,
+        durationSec,
+        rtl,
+        accentColor,
+      });
+      await scaffoldHyperframeScene(projectDir, sceneId, {
+        html,
+        durationSec,
+      });
+      const rendered = await renderHyperframeScene(projectDir, sceneId);
+      return {
+        content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "render_vfx_overlay",
+    "Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed) into work/overlays/<sceneId>.webm.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      sceneId: z.string().describe("Unique identifier for the overlay scene"),
+      title: z.string().describe("Headline text on the overlay"),
+      kicker: z.string().optional().describe("Short uppercase/eyebrow label"),
+      subtitle: z.string().optional().describe("Optional supporting line"),
+      icon: z.enum(STICKMAN_ICON_VALUES).optional(),
+      effect: z
+        .enum(["rgb-glitch", "holo-pixel"])
+        .optional()
+        .describe("WebGL shader preset: rgb-glitch (RGB split + wave) or holo-pixel (pixelate reveal + holographic shimmer)"),
+      style: z
+        .enum(["boxed", "unboxed"])
+        .optional()
+        .describe("Container framing: boxed (dark glass card) or unboxed (borderless floating)"),
+      placement: z
+        .enum(["top", "bottom-above-captions"])
+        .optional()
+        .describe("Overlay placement over the talking-head video"),
+      durationSec: z.number().positive().optional(),
+      rtl: z.boolean().optional(),
+      accentColor: z.string().optional(),
+    },
+    async ({
+      projectDir,
+      sceneId,
+      title,
+      kicker,
+      subtitle,
+      icon,
+      effect,
+      style,
+      placement,
+      durationSec,
+      rtl,
+      accentColor,
+    }) => {
+      const html = buildVfxOverlayHtml(sceneId, {
+        title,
+        kicker,
+        subtitle,
+        icon,
+        effect,
+        style,
         placement,
         durationSec,
         rtl,

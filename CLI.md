@@ -59,6 +59,22 @@ Generate and render a 3-step transparent animated stickman explainer B-roll over
 npx viedit stickman-broll "./my-video" stickman_broll --title "How It Works" --beats "Step 1,Step 2,Step 3" --icons "bottle,pot,shorts"
 ```
 
+### `vfx-overlay <projectDir> <sceneId>`
+Generate and render a transparent `vfx-js` WebGL shader visual overlay (`boxed` or `unboxed`) into `work/overlays/<sceneId>.webm`.
+
+- `--title <title>` — Headline text (required)
+- `--kicker <text>` — Optional eyebrow label
+- `--subtitle <text>` — Optional subtitle text
+- `--icon <name>` — Icon name (`bottle,shredder,pot,shorts,chart,check,alert,spark`, default: `spark`)
+- `--effect <preset>` — `rgb-glitch` or `holo-pixel` (default: `rgb-glitch`)
+- `--style <framing>` — `boxed` or `unboxed` (default: `unboxed`)
+- `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
+- `--duration <sec>` — Duration in seconds (default: `3.5`)
+
+```bash
+npx viedit vfx-overlay "./my-video" vfx_hook --title "Key Insight" --effect "holo-pixel" --style "unboxed" --icon "spark"
+```
+
 ### `apply-plan <projectDir> <planJsonPath>`
 Validate and save an `EditPlan` JSON file into `work/edit_plan.json`.
 

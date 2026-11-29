@@ -4,6 +4,7 @@ import path from "node:path";
 import { Command } from "commander";
 import {
   buildStickmanBrollHtml,
+  buildVfxOverlayHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
 } from "./hyperframes.js";
@@ -121,6 +122,52 @@ program
       await scaffoldHyperframeScene(projectDir, sceneId, {
         html,
         durationSec: Number(opts.duration) || 4.5,
+      });
+      const res = await renderHyperframeScene(projectDir, sceneId);
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("vfx-overlay <projectDir> <sceneId>")
+  .description("Generate and render a transparent vfx-js WebGL shader visual overlay (boxed or unboxed)")
+  .requiredOption("--title <title>", "Headline text")
+  .option("--kicker <text>", "Optional eyebrow label")
+  .option("--subtitle <text>", "Optional subtitle text")
+  .option("--icon <name>", "Icon name (bottle,shredder,pot,shorts,chart,check,alert,spark)", "spark")
+  .option("--effect <preset>", "rgb-glitch or holo-pixel", "rgb-glitch")
+  .option("--style <framing>", "boxed or unboxed", "unboxed")
+  .option("--placement <pos>", "top or bottom-above-captions", "top")
+  .option("--duration <sec>", "Duration in seconds", "3.5")
+  .action(
+    async (
+      projectDir: string,
+      sceneId: string,
+      opts: {
+        title: string;
+        kicker?: string;
+        subtitle?: string;
+        icon: string;
+        effect: "rgb-glitch" | "holo-pixel";
+        style: "boxed" | "unboxed";
+        placement: "top" | "bottom-above-captions";
+        duration: string;
+      }
+    ) => {
+      const durationSec = Number(opts.duration) || 3.5;
+      const html = buildVfxOverlayHtml(sceneId, {
+        title: opts.title,
+        kicker: opts.kicker,
+        subtitle: opts.subtitle,
+        icon: opts.icon as any,
+        effect: opts.effect,
+        style: opts.style,
+        placement: opts.placement,
+        durationSec,
+      });
+      await scaffoldHyperframeScene(projectDir, sceneId, {
+        html,
+        durationSec,
       });
       const res = await renderHyperframeScene(projectDir, sceneId);
       console.log(JSON.stringify(res, null, 2));
