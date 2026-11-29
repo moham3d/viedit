@@ -55,11 +55,248 @@ export function buildStarterHyperframeHtml(
   </style>
 </head>
 <body data-fps="${fps}" data-duration="${durationSec}">
-  <div class="card" data-start="0" data-duration="${durationSec}">
-    ${sceneId}
+  <div data-composition-id="${sceneId}" data-duration="${durationSec}" style="position:relative;width:${width}px;height:${height}px;">
+    <div class="card" data-start="0" data-duration="${durationSec}">
+      ${sceneId}
+    </div>
   </div>
   <script>
-    gsap.from(".card", { y: 40, opacity: 0, duration: 0.45, ease: "power3.out" });
+    const tl = gsap.timeline();
+    tl.from(".card", { y: 40, opacity: 0, duration: 0.45, ease: "power3.out" });
+    window.__timelines = window.__timelines || {};
+    window.__timelines[${JSON.stringify(sceneId)}] = tl;
+  </script>
+</body>
+</html>
+`;
+}
+
+export type StickmanIcon =
+  | "bottle"
+  | "shredder"
+  | "pot"
+  | "shorts"
+  | "chart"
+  | "check"
+  | "alert"
+  | "spark";
+
+export interface StickmanBeat {
+  label: string;
+  stepText?: string;
+  icon?: StickmanIcon;
+}
+
+export interface StickmanBrollOptions {
+  title: string;
+  beats: StickmanBeat[];
+  placement?: "top" | "bottom-above-captions";
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+  rtl?: boolean;
+  accentColor?: string;
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function renderBeatGlyph(icon: StickmanIcon, cx: number, accent: string): string {
+  switch (icon) {
+    case "bottle":
+      return `<g transform="translate(${cx - 14}, 72)">
+        <rect x="6" y="0" width="16" height="9" rx="2" fill="#38BDF8" />
+        <path d="M 4 9 L 24 9 L 28 22 L 28 60 Q 28 66 22 66 L 6 66 Q 0 66 0 60 L 0 22 Z" fill="rgba(56, 189, 248, 0.35)" stroke="#7DD3FC" stroke-width="3" />
+      </g>`;
+    case "shredder":
+      return `<g transform="translate(${cx - 40}, 126)">
+        <polygon points="6,0 74,0 64,26 16,26" fill="none" stroke="${accent}" stroke-width="3.5" stroke-linejoin="round" />
+        <rect x="12" y="26" width="56" height="56" rx="8" fill="rgba(245, 158, 11, 0.14)" stroke="${accent}" stroke-width="3.5" />
+        <circle cx="28" cy="54" r="9" fill="none" stroke="#FDE68A" stroke-width="3" stroke-dasharray="6 4" />
+        <circle cx="52" cy="54" r="9" fill="none" stroke="#FDE68A" stroke-width="3" stroke-dasharray="6 4" />
+      </g>`;
+    case "pot":
+      return `<g>
+        <path d="M ${cx - 58} 120 L ${cx + 58} 120 L ${cx + 48} 188 Q ${cx + 44} 202 ${cx} 202 Q ${cx - 44} 202 ${cx - 48} 188 Z" fill="rgba(249, 115, 22, 0.25)" stroke="#FB923C" stroke-width="4" stroke-linejoin="round" />
+        <path d="M ${cx - 32} 214 Q ${cx - 20} 194 ${cx - 12} 214 Q ${cx} 188 ${cx + 12} 214 Q ${cx + 24} 194 ${cx + 34} 214" fill="none" stroke="#F97316" stroke-width="4" stroke-linecap="round" />
+      </g>`;
+    case "shorts":
+      return `<g transform="translate(${cx - 54}, 96)">
+        <rect x="6" y="0" width="96" height="18" rx="4" fill="${accent}" stroke="#FFFBEB" stroke-width="3" />
+        <path d="M 6 18 L 102 18 L 112 96 L 62 96 L 54 64 L 46 96 L -4 96 Z" fill="rgba(250, 204, 21, 0.25)" stroke="#FFFBEB" stroke-width="4" stroke-linejoin="round" />
+      </g>`;
+    case "chart":
+      return `<g>
+        <rect x="${cx - 44}" y="148" width="22" height="58" rx="4" fill="rgba(250,204,21,0.3)" stroke="${accent}" stroke-width="3" />
+        <rect x="${cx - 11}" y="114" width="22" height="92" rx="4" fill="rgba(250,204,21,0.5)" stroke="${accent}" stroke-width="3" />
+        <rect x="${cx + 22}" y="82" width="22" height="124" rx="4" fill="${accent}" stroke="#FFFBEB" stroke-width="3" />
+      </g>`;
+    case "check":
+      return `<g>
+        <circle cx="${cx}" cy="136" r="46" fill="rgba(34,197,94,0.22)" stroke="#4ADE80" stroke-width="4" />
+        <path d="M ${cx - 20} 138 L ${cx - 5} 154 L ${cx + 24} 118" fill="none" stroke="#4ADE80" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+      </g>`;
+    case "alert":
+      return `<g>
+        <polygon points="${cx},84 ${cx + 48},176 ${cx - 48},176" fill="rgba(239,68,68,0.22)" stroke="#F87171" stroke-width="4" stroke-linejoin="round" />
+        <line x1="${cx}" y1="116" x2="${cx}" y2="146" stroke="#FEF08A" stroke-width="5" stroke-linecap="round" />
+        <circle cx="${cx}" cy="160" r="3.5" fill="#FEF08A" />
+      </g>`;
+    default:
+      return `<path d="M ${cx} 84 L ${cx + 12} 124 L ${cx + 50} 136 L ${cx + 12} 148 L ${cx} 188 L ${cx - 12} 148 L ${cx - 50} 136 L ${cx - 12} 124 Z" fill="rgba(250,204,21,0.32)" stroke="${accent}" stroke-width="4" stroke-linejoin="round" />`;
+  }
+}
+
+export function buildStickmanBrollHtml(
+  sceneId: string,
+  options: StickmanBrollOptions
+): string {
+  const width = options.width ?? 1080;
+  const height = options.height ?? 1920;
+  const fps = options.fps ?? 30;
+  const durationSec = Math.max(1.5, options.durationSec ?? 4.5);
+  const accent = options.accentColor ?? "#FACC15";
+  const isRtl = options.rtl ?? /[\u0600-\u06FF]/.test(options.title);
+  const beats = options.beats.slice(0, 3);
+  while (beats.length < 3) {
+    beats.push(beats[beats.length - 1] ?? { label: options.title, icon: "spark" });
+  }
+  const posCss =
+    options.placement === "bottom-above-captions" ? "bottom: 380px;" : "top: 90px;";
+
+  const centers = isRtl ? [720, 440, 165] : [180, 460, 735];
+  const stickX1 = isRtl ? 808 : 92;
+  const stickX2 = isRtl ? 78 : 822;
+  const arrow1 = isRtl
+    ? "M 625 135 L 555 135 M 570 123 L 555 135 L 570 147"
+    : "M 275 135 L 345 135 M 330 123 L 345 135 L 330 147";
+  const arrow2 = isRtl
+    ? "M 345 135 L 275 135 M 290 123 L 275 135 L 290 147"
+    : "M 555 135 L 625 135 M 610 123 L 625 135 L 610 147";
+
+  const t1 = +(durationSec * 0.3).toFixed(2);
+  const t2 = +(durationSec * 0.62).toFixed(2);
+  const tOut = +Math.max(0.5, durationSec - 0.36).toFixed(2);
+
+  return `<!DOCTYPE html>
+<html lang="${isRtl ? "ar" : "en"}" dir="${isRtl ? "rtl" : "ltr"}">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=${width}, initial-scale=1.0" />
+<title>${escapeHtml(sceneId)}</title>
+<style>
+  @font-face {
+    font-family: "Cairo";
+    src: url("assets/fonts/cairo-arabic.woff2") format("woff2");
+    font-weight: 200 1000;
+    unicode-range: U+0600-06FF, U+FE70-FEFF, U+200C-200F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: ${width}px;
+    height: ${height}px;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Cairo", "Segoe UI", system-ui, sans-serif;
+  }
+  .comp { position: relative; width: ${width}px; height: ${height}px; }
+  .broll-card {
+    position: absolute;
+    left: 90px;
+    ${posCss}
+    width: 900px;
+    height: 310px;
+    border-radius: 28px;
+    background: linear-gradient(155deg, rgba(16, 15, 13, 0.92), rgba(28, 22, 14, 0.90));
+    border: 2.5px solid ${accent};
+    box-shadow: 0 24px 55px rgba(0, 0, 0, 0.55), 0 0 32px rgba(245, 158, 11, 0.22);
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(-28px) scale(0.93);
+  }
+  .header {
+    position: absolute;
+    top: 16px;
+    right: 26px;
+    left: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .pill {
+    padding: 5px 18px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #F59E0B, ${accent});
+    color: #1A1205;
+    font-size: 22px;
+    font-weight: 800;
+  }
+  .step-label { color: #FDE68A; font-size: 26px; font-weight: 800; }
+  .scene-svg { position: absolute; left: 0; top: 48px; width: 900px; height: 256px; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+</head>
+<body data-fps="${fps}" data-duration="${durationSec}">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}" data-motion-blur="on" data-motion-blur-shutter="180">
+    <div class="broll-card" id="card" data-start="0" data-duration="${durationSec}">
+      <div class="header">
+        <div class="pill">${escapeHtml(options.title)}</div>
+        <div class="step-label" id="stepText">${escapeHtml(beats[0].stepText ?? beats[0].label)}</div>
+      </div>
+      <svg class="scene-svg" viewBox="0 0 900 256">
+        <path d="M 35 224 Q 450 220 865 224" fill="none" stroke="rgba(255,251,235,0.28)" stroke-width="3" stroke-linecap="round" />
+        <path id="arr1" d="${arrow1}" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pathLength="1000" stroke-dasharray="1000 1500" stroke-dashoffset="1250" />
+        <path id="arr2" d="${arrow2}" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" pathLength="1000" stroke-dasharray="1000 1500" stroke-dashoffset="1250" />
+        <g id="stage1">
+          <g stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <circle cx="${stickX1}" cy="78" r="20" fill="#181410" />
+            <line x1="${stickX1}" y1="98" x2="${stickX1}" y2="162" />
+            <line x1="${stickX1}" y1="162" x2="${stickX1 - 18}" y2="218" />
+            <line x1="${stickX1}" y1="162" x2="${stickX1 + 20}" y2="218" />
+            <path d="M ${stickX1} 118 L ${isRtl ? stickX1 - 42 : stickX1 + 42} 106" />
+            <path d="M ${stickX1} 118 L ${isRtl ? stickX1 + 26 : stickX1 - 26} 146" />
+          </g>
+          ${renderBeatGlyph(beats[0].icon ?? "bottle", centers[0], accent)}
+          <text x="${centers[0]}" y="246" text-anchor="middle" fill="#D6D3D1" font-size="22" font-weight="700">${escapeHtml(beats[0].label)}</text>
+        </g>
+        <g id="stage2" opacity="0">
+          ${renderBeatGlyph(beats[1].icon ?? "pot", centers[1], accent)}
+          <text x="${centers[1]}" y="246" text-anchor="middle" fill="#FDE68A" font-size="22" font-weight="700">${escapeHtml(beats[1].label)}</text>
+        </g>
+        <g id="stage3" opacity="0">
+          ${renderBeatGlyph(beats[2].icon ?? "shorts", centers[2] + (isRtl ? 52 : -52), accent)}
+          <g id="stick2" stroke="#FFFBEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none">
+            <circle cx="${stickX2}" cy="84" r="20" fill="#181410" />
+            <line x1="${stickX2}" y1="104" x2="${stickX2}" y2="164" />
+            <line x1="${stickX2}" y1="164" x2="${stickX2 - 18}" y2="218" />
+            <line x1="${stickX2}" y1="164" x2="${stickX2 + 20}" y2="218" />
+            <path d="M ${stickX2} 122 L ${stickX2 - 30} 88" />
+            <path d="M ${stickX2} 122 L ${stickX2 + 30} 88" />
+          </g>
+          <text x="${centers[2]}" y="246" text-anchor="middle" fill="#FEF08A" font-size="22" font-weight="700">${escapeHtml(beats[2].label)}</text>
+        </g>
+      </svg>
+    </div>
+  </div>
+  <script>
+    const tl = gsap.timeline();
+    tl.to("#card", { opacity: 1, y: 0, scale: 1, duration: 0.35, ease: "back.out(1.4)" }, 0)
+      .to("#arr1", { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, ${Math.max(0.2, +(t1 - 0.2).toFixed(2))})
+      .set("#stepText", { textContent: ${JSON.stringify(beats[1].stepText ?? beats[1].label)} }, ${t1})
+      .to("#stage2", { opacity: 1, duration: 0.35, ease: "power2.out" }, ${t1})
+      .to("#arr2", { strokeDashoffset: 0, duration: 0.35, ease: "power2.out" }, ${Math.max(0.4, +(t2 - 0.2).toFixed(2))})
+      .set("#stepText", { textContent: ${JSON.stringify(beats[2].stepText ?? beats[2].label)} }, ${t2})
+      .to("#stage3", { opacity: 1, duration: 0.35, ease: "back.out(1.5)" }, ${t2})
+      .from("#stick2", { y: 24, duration: 0.35, ease: "back.out(1.8)" }, ${t2})
+      .to("#card", { opacity: 0, y: -24, scale: 0.94, duration: 0.34, ease: "power2.in" }, ${tOut});
+    window.__timelines = window.__timelines || {};
+    window.__timelines[${JSON.stringify(sceneId)}] = tl;
   </script>
 </body>
 </html>
@@ -79,6 +316,19 @@ export async function scaffoldHyperframeScene(
   const content =
     options?.html ?? buildStarterHyperframeHtml(sceneId, options);
   await fs.promises.writeFile(htmlPath, content, "utf8");
+
+  const pkgFont = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "assets",
+    "fonts",
+    "cairo-arabic.woff2"
+  );
+  if (fs.existsSync(pkgFont)) {
+    const targetFont = path.join(sceneDir, "assets", "fonts", "cairo-arabic.woff2");
+    await fs.promises.mkdir(path.dirname(targetFont), { recursive: true });
+    await fs.promises.copyFile(pkgFont, targetFont);
+  }
 
   return { sceneDir, htmlPath };
 }

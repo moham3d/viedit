@@ -148,9 +148,10 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | Tool | Purpose |
 | :--- | :--- |
 | `prepare_project` | Probe raw takes, detect speech segments, optionally normalize audio to `-14 LUFS`, return `creatorQuestions` |
-| `prepare_hybrid_pack` | Create `work/hybrid_speech.mp3`, 360p thumbnails, `hookPlacement`, and `creatorQuestions` |
+| `prepare_hybrid_pack` | Create `work/hybrid_speech.mp3`, 360p thumbnails, 4×4 speech-segment `contactSheets`, `hookPlacement`, and `creatorQuestions` |
 | `index_brolls` | List and probe B-roll videos and images in a directory |
 | `render_hyperframe_scene` | Write optional HTML/CSS/GSAP and render `work/overlays/<sceneId>.webm` |
+| `render_stickman_broll` | Generate and render a 3-step transparent animated stickman explainer B-roll into `work/overlays/<sceneId>.webm` |
 | `save_edit_plan` | Validate and save `EditPlan` JSON to `work/edit_plan.json` |
 | `render_video` | Render `output/final.mp4` using Remotion + transparent WebM overlays + animated captions + SFX |
 

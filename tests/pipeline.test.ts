@@ -5,7 +5,10 @@ import {
   parseFps,
   parseSilenceDetectOutput,
 } from "../src/ffmpeg.js";
-import { buildStarterHyperframeHtml } from "../src/hyperframes.js";
+import {
+  buildStarterHyperframeHtml,
+  buildStickmanBrollHtml,
+} from "../src/hyperframes.js";
 import { resolveProjectPaths } from "../src/project.js";
 import { computeTotalFrames } from "../src/remotion/Root.js";
 import { EditPlanSchema } from "../src/types.js";
@@ -87,5 +90,24 @@ describe("Viedit core pipeline", () => {
     expect(html).toContain('data-duration="4"');
     expect(html).toContain("gsap.min.js");
     expect(html).toContain("intro-badge");
+  });
+
+  it("generates transparent 3-step Stickman B-roll HTML with RTL Cairo support", () => {
+    const html = buildStickmanBrollHtml("stickman_broll", {
+      title: "رحلة البلاستيك",
+      beats: [
+        { label: "فرم", icon: "bottle" },
+        { label: "تسييح", icon: "pot" },
+        { label: "ملابس", icon: "shorts" },
+      ],
+      placement: "top",
+      durationSec: 4.5,
+    });
+    expect(html).toContain('data-composition-id="stickman_broll"');
+    expect(html).toContain('data-motion-blur="on"');
+    expect(html).toContain("window.__timelines");
+    expect(html).toContain("رحلة البلاستيك");
+    expect(html).toContain("تسييح");
+    expect(html).toContain('dir="rtl"');
   });
 });

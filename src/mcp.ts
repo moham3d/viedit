@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import {
+  buildStickmanBrollHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
 } from "./hyperframes.js";
@@ -102,7 +103,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_hyperframe_scene",
-    "Write (optional) HTML/CSS/GSAP and render a HyperFrames overlay scene into work/overlays/<sceneId>.mp4.",
+    "Write (optional) HTML/CSS/GSAP and render a transparent WebM HyperFrames overlay scene into work/overlays/<sceneId>.webm.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       sceneId: z.string().describe("Unique identifier for the overlay scene"),
@@ -125,6 +126,72 @@ export function createVieditMcpServer(): McpServer {
           fps,
         });
       }
+      const rendered = await renderHyperframeScene(projectDir, sceneId);
+      return {
+        content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "render_stickman_broll",
+    "Generate and render a 3-step transparent animated stickman explainer B-roll overlay into work/overlays/<sceneId>.webm.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      sceneId: z.string().describe("Unique identifier for the B-roll scene"),
+      title: z.string().describe("Header badge title on the B-roll card"),
+      beats: z
+        .array(
+          z.object({
+            label: z.string(),
+            stepText: z.string().optional(),
+            icon: z
+              .enum([
+                "bottle",
+                "shredder",
+                "pot",
+                "shorts",
+                "chart",
+                "check",
+                "alert",
+                "spark",
+              ])
+              .optional(),
+          })
+        )
+        .min(1)
+        .max(3)
+        .describe("Up to 3 sequential visual beats with labels and icons"),
+      placement: z
+        .enum(["top", "bottom-above-captions"])
+        .optional()
+        .describe("Card placement over the talking-head video"),
+      durationSec: z.number().positive().optional(),
+      rtl: z.boolean().optional(),
+      accentColor: z.string().optional(),
+    },
+    async ({
+      projectDir,
+      sceneId,
+      title,
+      beats,
+      placement,
+      durationSec,
+      rtl,
+      accentColor,
+    }) => {
+      const html = buildStickmanBrollHtml(sceneId, {
+        title,
+        beats,
+        placement,
+        durationSec,
+        rtl,
+        accentColor,
+      });
+      await scaffoldHyperframeScene(projectDir, sceneId, {
+        html,
+        durationSec,
+      });
       const rendered = await renderHyperframeScene(projectDir, sceneId);
       return {
         content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],

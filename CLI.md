@@ -46,6 +46,19 @@ npx viedit hyperframe "./my-video" intro_hook --html "./intro.html"
 npx viedit hyperframe "./my-video" intro_hook --scaffold-only
 ```
 
+### `stickman-broll <projectDir> <sceneId>`
+Generate and render a 3-step transparent animated stickman explainer B-roll overlay into `work/overlays/<sceneId>.webm`.
+
+- `--title <title>` — Header badge title (required)
+- `--beats <items>` — Comma-separated labels, up to 3 (required)
+- `--icons <items>` — Comma-separated icons (`bottle,shredder,pot,shorts,chart,check,alert,spark`)
+- `--placement <pos>` — `top` or `bottom-above-captions` (default: `top`)
+- `--duration <sec>` — Duration in seconds (default: `4.5`)
+
+```bash
+npx viedit stickman-broll "./my-video" stickman_broll --title "How It Works" --beats "Step 1,Step 2,Step 3" --icons "bottle,pot,shorts"
+```
+
 ### `apply-plan <projectDir> <planJsonPath>`
 Validate and save an `EditPlan` JSON file into `work/edit_plan.json`.
 

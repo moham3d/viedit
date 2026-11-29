@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
 import {
+  buildStickmanBrollHtml,
   renderHyperframeScene,
   scaffoldHyperframeScene,
 } from "./hyperframes.js";
@@ -75,6 +76,53 @@ program
       const res = await renderHyperframeScene(projectDir, sceneId, {
         htmlPath: opts.html,
       });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("stickman-broll <projectDir> <sceneId>")
+  .description("Generate and render a 3-step transparent animated stickman B-roll overlay")
+  .requiredOption("--title <title>", "Header badge title")
+  .requiredOption("--beats <items>", "Comma-separated labels (up to 3, e.g. 'Step 1,Step 2,Step 3')")
+  .option("--icons <items>", "Comma-separated icons (bottle,shredder,pot,shorts,chart,check,alert,spark)")
+  .option("--placement <pos>", "top or bottom-above-captions", "top")
+  .option("--duration <sec>", "Duration in seconds", "4.5")
+  .action(
+    async (
+      projectDir: string,
+      sceneId: string,
+      opts: {
+        title: string;
+        beats: string;
+        icons?: string;
+        placement: "top" | "bottom-above-captions";
+        duration: string;
+      }
+    ) => {
+      const labels = opts.beats
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 3);
+      const iconList = (opts.icons ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const html = buildStickmanBrollHtml(sceneId, {
+        title: opts.title,
+        beats: labels.map((label, i) => ({
+          label,
+          icon: (iconList[i] as any) ?? undefined,
+        })),
+        placement: opts.placement,
+        durationSec: Number(opts.duration) || 4.5,
+      });
+      await scaffoldHyperframeScene(projectDir, sceneId, {
+        html,
+        durationSec: Number(opts.duration) || 4.5,
+      });
+      const res = await renderHyperframeScene(projectDir, sceneId);
       console.log(JSON.stringify(res, null, 2));
     }
   );
