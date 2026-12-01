@@ -55,7 +55,51 @@ export const Captions: React.FC<CaptionsProps> = ({
     position: captionStyle?.position ?? "bottom",
     fontSize: captionStyle?.fontSize ?? 54,
     highlightColor: captionStyle?.highlightColor ?? "#FACC15",
+    keywordColor: captionStyle?.keywordColor ?? "#FF3030",
+    highlightKeywords: captionStyle?.highlightKeywords ?? [],
     backgroundColor: captionStyle?.backgroundColor ?? "rgba(10, 12, 18, 0.72)",
+  };
+
+  const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sortedKeywords = [...styleCfg.highlightKeywords]
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const keywordRegex =
+    sortedKeywords.length > 0
+      ? new RegExp(`(?<![\\p{L}\\p{N}])(${sortedKeywords.map(escapeRegex).join("|")})(?![\\p{L}\\p{N}])`, "giu")
+      : null;
+
+  const renderKeywordText = (text: string) => {
+    if (!keywordRegex) return <span>{text}</span>;
+    const parts: React.ReactNode[] = [];
+    let lastIndex = 0;
+    keywordRegex.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let partIdx = 0;
+    while ((match = keywordRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parts.push(
+          <span key={`t-${partIdx++}`}>{text.slice(lastIndex, match.index)}</span>
+        );
+      }
+      parts.push(
+        <span
+          key={`kw-${partIdx++}`}
+          style={{
+            color: styleCfg.keywordColor,
+            fontWeight: 900,
+          }}
+        >
+          {match[0]}
+        </span>
+      );
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < text.length) {
+      parts.push(<span key={`t-${partIdx++}`}>{text.slice(lastIndex)}</span>);
+    }
+    return parts.length > 0 ? <>{parts}</> : <span>{text}</span>;
   };
 
   const startFrame = Math.round(active.startSec * fps);
@@ -138,11 +182,21 @@ export const Captions: React.FC<CaptionsProps> = ({
           {active.words && active.words.length > 0 ? (
             active.words.map((w, idx) => {
               const isHighlighted = nowSec >= w.startSec && nowSec <= w.endSec;
+              const isKeyword =
+                keywordRegex !== null &&
+                new RegExp(`^(${sortedKeywords.map(escapeRegex).join("|")})$`, "i").test(
+                  w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
+                );
               return (
                 <span
                   key={`${idx}-${w.text}`}
                   style={{
-                    color: isHighlighted ? styleCfg.highlightColor : "#FFFFFF",
+                    color: isKeyword
+                      ? styleCfg.keywordColor
+                      : isHighlighted
+                        ? styleCfg.highlightColor
+                        : "#FFFFFF",
+                    fontWeight: isKeyword ? 900 : 800,
                     transition: "color 80ms linear",
                   }}
                 >
@@ -152,7 +206,7 @@ export const Captions: React.FC<CaptionsProps> = ({
               );
             })
           ) : (
-            <span>{active.text}</span>
+            renderKeywordText(active.text)
           )}
         </div>
       </div>

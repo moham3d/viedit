@@ -87,6 +87,8 @@ export const CaptionStyleSchema = z.object({
   position: z.enum(["bottom", "center", "top"]).default("bottom"),
   fontSize: z.number().int().positive().default(54),
   highlightColor: z.string().default("#FACC15"),
+  keywordColor: z.string().optional(),
+  highlightKeywords: z.array(z.string()).optional(),
   backgroundColor: z.string().default("rgba(10, 12, 18, 0.72)"),
 });
 
