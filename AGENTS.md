@@ -9,26 +9,28 @@ Instructions and conventions for AI agents working on **Viedit** or using the `v
 When `viedit` is invoked on a video project:
 1. Run `prepare_hybrid_pack` (or `prepare_project`) to inspect raw takes, speech segments (`usable`, `skipReason`, `isLastInCluster`), `[START | ZOOM | END]` `contactSheets` (zoomed upper-body mid frames to reject phone/script-reading, rehearsal, and off-camera takes — prefer `*` cluster-final takes), and `hookPlacement` (`recommendedPlacement`: `"top"` vs `"bottom-above-captions"`).
 2. **Run a concise one-shot Q&A** with the creator before calling `save_edit_plan`:
-   - **Mode:** edit recorded takes, create from scratch (HyperFrames/B-rolls without raw camera cuts), or both
-   - **Hook / overlay position:** top safe zone, bottom (above captions), center (scratch), or none
-   - **Overlay framing:** `boxed` (dark glass card), `unboxed` (borderless floating), or both
-   - **Visual / B-roll style:** `rgb-glitch`, `holo-pixel`, `crt-retro` (`vfx-js` shaders), `stat-counter`, `split-compare`, `quote-highlight` (documentary B-rolls), `stickman` (3-step explainer), `standard` (GSAP only), or none
-   - **Caption font:** `playpen` (Playpen Sans Arabic), `cairo` (Cairo), `markazi` (Markazi Text), or `system`
-   - **Caption animation & position:** `pop` / `slide-up` / `fade` / `none`, at `bottom` / `center` / `top`
-   - **Color preset:** `clean`, `warm`, `cinematic`, `crisp`, `bw`, or `none`
-   - **Sound effects (`autoSfx` / `sfx`):** `whoosh-in` / `whoosh-out`, `pop`, `tick`, `thump`, `ding`, `swoosh-soft`, `shimmer`, or none
-   - **Extra callouts / B-rolls:** key stats or moments to highlight
+   - **Mode:** edit recorded takes, create from scratch, Motion-Copy remake (`render_motion_copy_scene`), or both
+   - **Aspect ratio:** `9:16` (Reels/Shorts/TikTok), `16:9` (YouTube), `4:5` (IG Feed), or `1:1`
+   - **Hook / overlay position & framing:** top safe zone, bottom (above captions), center, or none — framed `boxed`, `unboxed`, or both
+   - **Cut transitions (`cutTransition`):** `none`, `fade`, `slide-*`, `wipe-*`, `flip-*`, `cube-*`, `clock-wipe`, `iris`, `push-cut`, `whip-blur`, `zoom-crossfade`, `flash-cut`
+   - **Camera motion & Remotion effects (`cameraMotion` / `videoEffect` / `visualEffects`):** `slow-zoom-in`, `slow-zoom-out`, `punch-in`, `ken-burns`, `handheld`, `impact-shake` | `chromatic-aberration`, `zoom-blur`, `lens-blur`, `fisheye`, `duotone`, `thermal-vision`, `pixelate`, `crt-glitch` | finishing layers (`vignette`, `filmGrain`, `lightLeak`, `scanlines`, `particles`: `snow`/`rain`/`starburst`)
+   - **Visual / B-roll & Motion-Copy presets:** `rgb-glitch`, `holo-pixel`, `crt-retro`, `stat-counter`, `split-compare`, `quote-highlight`, `stickman`, or Motion-Copy (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`)
+   - **Caption font, preset & animation:** fonts (`playpen`, `cairo`, `markazi`, `system`), presets (`boxed`, `clean-shadow`, `word-pill`, `neon`), animations (`pop`, `slide-up`, `fade`, `karaoke-pill`, `typewriter`, `bounce`, `none`), at `bottom` / `center` / `top`
+   - **Color preset:** `clean`, `warm`, `cinematic`, `crisp`, `vibrant`, `moody`, `teal-orange`, `vintage`, `bw`, or `none`
+   - **Audio & SFX (`autoSfx` / `sfx` / `audioTrack`):** bundled SFX (`whoosh-in`, `whoosh-out`, `pop`, `tick`, `thump`, `ding`, `swoosh-soft`, `shimmer`), Remotion SFX (`remotion:whip`, `remotion:vineBoom`, etc.), transition SFX, and background music with auto-ducking
+   - **Retention & finishing kit:** `progressBar`, `brandBadge`, `ctaEndCard`, `qrUrl`, extra callouts
 3. When `cuts[]` exist, call `verify_cuts` and visually inspect `work/thumbs/verify_cuts.jpg` (`[START | ZOOM | END]` per chosen cut) to confirm every selected cut is an **on-camera acting take** (not holding a phone or reading a script/notes), set `performanceConfirmed: true` on each cut (or `cutsVerified: true` on the plan), render transparent HyperFrames scenes (`data-fps`, `data-duration`, `data-composition-id`, `window.__timelines`), save `work/edit_plan.json` via `save_edit_plan`, and render `output/final.mp4` via `render_video`.
 
 ## 3. Repository Layout
-- `src/mcp.ts` — MCP stdio server (`prepare_project`, `prepare_hybrid_pack`, `index_brolls`, `render_hyperframe_scene`, `render_stickman_broll`, `render_vfx_overlay`, `render_motion_broll`, `verify_cuts`, `save_edit_plan`, `render_video`)
+- `src/mcp.ts` — MCP stdio server (`list_viedit_capabilities`, `prepare_project`, `prepare_hybrid_pack`, `extract_frame_sheet`, `index_brolls`, `render_hyperframe_scene`, `render_stickman_broll`, `render_vfx_overlay`, `render_motion_broll`, `render_motion_copy_scene`, `verify_cuts`, `save_edit_plan`, `render_video`)
 - `src/cli.ts` — Commander CLI (`viedit`)
 - `src/project.ts` — Clip probing, silence detection, audio normalization, hybrid pack generation, EditPlan validation
 - `src/hyperframes.ts` — HyperFrames HTML scaffolding & VP9 alpha WebM rendering (`work/overlays/<sceneId>.webm`)
-- `src/render.ts` — Remotion bundler/renderer, local HTTP media server, font/SFX resolution
-- `src/ffmpeg.ts` — `ffmpeg-static` / `ffprobe-static` resolution & `runBinary`
-- `src/types.ts` — Zod schemas for `EditPlan`, `CaptionStyle`, `SfxEvent`, `AutoSfx`, `AudioTrack`
-- `src/remotion/` — `Root.tsx`, `Composition.tsx`, `Captions.tsx`
+- `src/motionCopy.ts` — Motion-Copy / `system-project` templates & deterministic GSAP/SVG move cookbook
+- `src/render.ts` — Remotion bundler/renderer, local HTTP media server, font/SFX (`@remotion/sfx` + local) resolution
+- `src/ffmpeg.ts` — `ffmpeg-static` / `ffprobe-static` resolution, `extractFrameSheet`, `runBinary`
+- `src/types.ts` — Zod schemas for `EditPlan`, transitions, camera motion, Remotion effects, `CaptionStyle`, finishing kit, `SfxEvent`, `AutoSfx`, `AudioTrack`
+- `src/remotion/` — `Root.tsx`, `Composition.tsx`, `Captions.tsx`, `timeline.ts`, `transitions.tsx`, `effects.tsx`
 - `assets/fonts/` — Bundled `PlaypenSansArabic[wght].ttf`, `cairo-arabic.woff2`, `MarkaziText[wght].ttf`
 - `assets/sfx/` — Bundled `whoosh-in.wav`, `whoosh-out.wav`, `pop.wav`, `shimmer.wav`, `tick.wav`, `thump.wav`, `ding.wav`, `swoosh-soft.wav`
 - `assets/vendor/opuscar/` — MIT-licensed `lib.js` (deterministic math/springs) and `crt.js` (WebGL2 CRT/VHS post pass) from `lemomo-ai/lemo-opuscar`

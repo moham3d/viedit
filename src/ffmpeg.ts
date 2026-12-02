@@ -539,6 +539,24 @@ interface LabeledFrameSample {
   zoomUpperBody?: boolean;
 }
 
+function buildDrawtextPrefix(
+  textExpr: string,
+  options?: { fontSize?: number; fontColor?: string; useExpression?: boolean }
+): string | null {
+  const winArial = "C:/Windows/Fonts/arial.ttf";
+  if (process.platform === "win32" && !fs.existsSync(winArial)) {
+    return null;
+  }
+  const fontArg =
+    process.platform === "win32" ? `fontfile='C\\:/Windows/Fonts/arial.ttf':` : "";
+  const size = options?.fontSize ?? 20;
+  const color = options?.fontColor ?? "white";
+  const textPart = options?.useExpression
+    ? `text='${textExpr}'`
+    : `text='${textExpr.replace(/[':]/g, "")}'`;
+  return `drawtext=${fontArg}${textPart}:fontcolor=${color}:fontsize=${size}:box=1:boxcolor=black@0.78:boxborderw=4:x=8:y=8`;
+}
+
 async function renderLabeledStripGrid(
   samplesByRow: Array<{ clipPath: string; frames: LabeledFrameSample[] }>,
   tempDir: string,
@@ -547,8 +565,6 @@ async function renderLabeledStripGrid(
 ): Promise<string[]> {
   if (samplesByRow.length === 0) return [];
   const ffmpeg = resolveFfmpegPath();
-  const winArial = "C:/Windows/Fonts/arial.ttf";
-  const hasArial = process.platform === "win32" && fs.existsSync(winArial);
   const cols = samplesByRow[0].frames.length;
   const sheets: string[] = [];
 
@@ -564,14 +580,12 @@ async function renderLabeledStripGrid(
           batchDir,
           `img_${String(tileIdx).padStart(2, "0")}.jpg`
         );
-        const safeLabel = frame.label.replace(/[':]/g, "");
         // Zoom into upper torso + head + hands so phone/script reading is unmistakable
         const baseFilter = frame.zoomUpperBody
           ? "crop=iw*0.72:ih*0.56:iw*0.14:ih*0.12,scale=320:426:force_original_aspect_ratio=increase,crop=320:426"
           : "scale=320:426:force_original_aspect_ratio=increase,crop=320:426";
-        const vf = hasArial
-          ? `${baseFilter},drawtext=fontfile='C\\:/Windows/Fonts/arial.ttf':text='${safeLabel}':fontcolor=white:fontsize=20:box=1:boxcolor=black@0.78:boxborderw=4:x=8:y=8`
-          : baseFilter;
+        const dt = buildDrawtextPrefix(frame.label);
+        const vf = dt ? `${baseFilter},${dt}` : baseFilter;
         const res = await runBinary(ffmpeg, [
           "-y",
           "-ss",
@@ -773,4 +787,73 @@ export async function concatMp3Segments(
   if (res.code !== 0) {
     throw new Error(`MP3 concatenation failed: ${res.stderr}`);
   }
+}
+
+export interface FrameSheetOptions {
+  startSec?: number;
+  stepSec?: number;
+  cols?: number;
+  rows?: number;
+  tileWidth?: number;
+}
+
+export interface FrameSheetResult {
+  outputPath: string;
+  startSec: number;
+  stepSec: number;
+  cols: number;
+  rows: number;
+  framesCount: number;
+}
+
+/**
+ * Extract a timestamped contact sheet grid (absorbed from motion-copy frame-sheet.sh)
+ * for frame-by-frame motion analysis or reference-vs-render comparison.
+ */
+export async function extractFrameSheet(
+  inputPath: string,
+  outputPath: string,
+  options?: FrameSheetOptions
+): Promise<FrameSheetResult> {
+  const startSec = Math.max(0, options?.startSec ?? 0);
+  const stepSec = Math.max(0.02, options?.stepSec ?? 0.2);
+  const cols = Math.max(1, Math.min(10, Math.round(options?.cols ?? 4)));
+  const rows = Math.max(1, Math.min(10, Math.round(options?.rows ?? 4)));
+  const tileWidth = Math.max(120, Math.min(1080, Math.round(options?.tileWidth ?? 360)));
+  const framesCount = cols * rows;
+  const sampleFps = Number((1 / stepSec).toFixed(4));
+
+  await fs.promises.mkdir(path.dirname(outputPath), { recursive: true });
+  const ffmpeg = resolveFfmpegPath();
+  const baseFilters = [`fps=${sampleFps}`, `scale=${tileWidth}:-2`];
+  const dt = buildDrawtextPrefix(`%{pts\\:hms\\:${startSec}}`, {
+    fontSize: 18,
+    fontColor: "magenta",
+    useExpression: true,
+  });
+  if (dt) baseFilters.push(dt);
+  baseFilters.push(`tile=${cols}x${rows}:padding=4:color=black`);
+
+  const res = await runBinary(ffmpeg, [
+    "-y",
+    "-ss",
+    String(startSec),
+    "-i",
+    inputPath,
+    "-frames:v",
+    String(framesCount),
+    "-vf",
+    baseFilters.join(","),
+    "-frames:v",
+    "1",
+    "-q:v",
+    "3",
+    outputPath,
+  ]);
+
+  if (res.code !== 0 || !fs.existsSync(outputPath)) {
+    throw new Error(`Frame sheet extraction failed: ${res.stderr}`);
+  }
+
+  return { outputPath, startSec, stepSec, cols, rows, framesCount };
 }

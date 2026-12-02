@@ -51,13 +51,18 @@ export const Captions: React.FC<CaptionsProps> = ({
   const isRtl = active.rtl ?? ARABIC_RE.test(active.text);
   const styleCfg = {
     font: captionStyle?.font ?? "playpen",
+    preset: captionStyle?.preset ?? "boxed",
     animation: captionStyle?.animation ?? "pop",
     position: captionStyle?.position ?? "bottom",
     fontSize: captionStyle?.fontSize ?? 54,
+    textColor: captionStyle?.textColor ?? "#FFFFFF",
     highlightColor: captionStyle?.highlightColor ?? "#FACC15",
     keywordColor: captionStyle?.keywordColor ?? "#FF3030",
     highlightKeywords: captionStyle?.highlightKeywords ?? [],
     backgroundColor: captionStyle?.backgroundColor ?? "rgba(10, 12, 18, 0.72)",
+    strokeColor: captionStyle?.strokeColor ?? "rgba(0, 0, 0, 0.88)",
+    strokeWidth: captionStyle?.strokeWidth ?? 0,
+    uppercase: captionStyle?.uppercase ?? false,
   };
 
   const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -115,7 +120,7 @@ export const Captions: React.FC<CaptionsProps> = ({
   let animTransform = "none";
   let animOpacity = 1;
 
-  if (styleCfg.animation === "pop") {
+  if (styleCfg.animation === "pop" || styleCfg.animation === "karaoke-pill") {
     const s = spring({
       frame: localFrame,
       fps,
@@ -134,8 +139,19 @@ export const Captions: React.FC<CaptionsProps> = ({
     const y = interpolate(s, [0, 1], [28, 0]);
     animTransform = `translateY(${y.toFixed(2)}px)`;
     animOpacity = Math.min(1, localFrame / 4) * exitOpacity;
+  } else if (styleCfg.animation === "bounce") {
+    const s = spring({
+      frame: localFrame,
+      fps,
+      config: { damping: 9, stiffness: 260, mass: 0.6 },
+    });
+    const scale = interpolate(s, [0, 1], [0.74, 1]);
+    animTransform = `scale(${scale.toFixed(4)})`;
+    animOpacity = Math.min(1, localFrame / 2) * exitOpacity;
   } else if (styleCfg.animation === "fade") {
     animOpacity = Math.min(1, localFrame / 5) * exitOpacity;
+  } else if (styleCfg.animation === "typewriter") {
+    animOpacity = exitOpacity;
   }
 
   const positionStyle: React.CSSProperties =
@@ -144,6 +160,48 @@ export const Captions: React.FC<CaptionsProps> = ({
       : styleCfg.position === "center"
         ? { top: "50%", transform: "translateY(-50%)" }
         : { bottom: 180 };
+
+  const isCleanShadow = styleCfg.preset === "clean-shadow";
+  const isWordPillPreset =
+    styleCfg.preset === "word-pill" || styleCfg.animation === "karaoke-pill";
+  const isNeon = styleCfg.preset === "neon";
+
+  const containerBg =
+    isCleanShadow || styleCfg.preset === "word-pill"
+      ? "transparent"
+      : styleCfg.backgroundColor;
+
+  const textShadowCss = isNeon
+    ? `0 0 18px ${styleCfg.highlightColor}, 0 3px 14px rgba(0,0,0,0.9)`
+    : isCleanShadow
+      ? `0 4px 18px ${styleCfg.strokeColor}, 0 2px 6px rgba(0,0,0,0.95)`
+      : "0 2px 10px rgba(0, 0, 0, 0.65)";
+
+  const effectiveStrokeWidth =
+    styleCfg.strokeWidth > 0 ? styleCfg.strokeWidth : isCleanShadow ? 2 : 0;
+
+  const formatText = (t: string) => (styleCfg.uppercase ? t.toUpperCase() : t);
+  const wordsToRender =
+    active.words && active.words.length > 0
+      ? active.words
+      : active.text
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((t, i, arr) => {
+            const total = Math.max(0.05, active.endSec - active.startSec);
+            const slice = total / arr.length;
+            return {
+              text: t,
+              startSec: active.startSec + i * slice,
+              endSec: active.startSec + (i + 1) * slice,
+            };
+          });
+
+  const useWordSpans =
+    (active.words && active.words.length > 0) ||
+    isWordPillPreset ||
+    styleCfg.animation === "typewriter" ||
+    styleCfg.animation === "bounce";
 
   return (
     <>
@@ -162,16 +220,21 @@ export const Captions: React.FC<CaptionsProps> = ({
         <div
           dir={isRtl ? "rtl" : "ltr"}
           style={{
-            background: styleCfg.backgroundColor,
-            backdropFilter: "blur(8px)",
+            background: containerBg,
+            backdropFilter:
+              containerBg === "transparent" ? undefined : "blur(8px)",
             borderRadius: 20,
-            padding: "14px 26px",
+            padding: containerBg === "transparent" ? "8px 14px" : "14px 26px",
             textAlign: "center",
             fontSize: styleCfg.fontSize,
             fontWeight: 800,
-            lineHeight: 1.35,
-            color: "#FFFFFF",
-            textShadow: "0 2px 10px rgba(0, 0, 0, 0.65)",
+            lineHeight: 1.38,
+            color: styleCfg.textColor,
+            textShadow: textShadowCss,
+            WebkitTextStroke:
+              effectiveStrokeWidth > 0
+                ? `${effectiveStrokeWidth}px ${styleCfg.strokeColor}`
+                : undefined,
             fontFamily: FONT_FAMILIES[styleCfg.font] ?? FONT_FAMILIES.playpen,
             maxWidth: "100%",
             wordBreak: "break-word",
@@ -179,34 +242,64 @@ export const Captions: React.FC<CaptionsProps> = ({
             opacity: animOpacity,
           }}
         >
-          {active.words && active.words.length > 0 ? (
-            active.words.map((w, idx) => {
-              const isHighlighted = nowSec >= w.startSec && nowSec <= w.endSec;
+          {useWordSpans ? (
+            wordsToRender.map((w, idx) => {
+              const isHighlighted =
+                nowSec >= w.startSec && nowSec <= w.endSec;
+              const isVisible =
+                styleCfg.animation !== "typewriter" || nowSec >= w.startSec;
               const isKeyword =
                 keywordRegex !== null &&
-                new RegExp(`^(${sortedKeywords.map(escapeRegex).join("|")})$`, "i").test(
-                  w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")
-                );
+                new RegExp(
+                  `^(${sortedKeywords.map(escapeRegex).join("|")})$`,
+                  "i"
+                ).test(w.text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+
+              const wordScale =
+                styleCfg.animation === "bounce" && isHighlighted
+                  ? 1.12
+                  : 1;
+
               return (
                 <span
                   key={`${idx}-${w.text}`}
                   style={{
-                    color: isKeyword
-                      ? styleCfg.keywordColor
-                      : isHighlighted
-                        ? styleCfg.highlightColor
-                        : "#FFFFFF",
+                    display: "inline-block",
+                    marginInline: isWordPillPreset ? "4px" : "0px",
+                    padding: isWordPillPreset && isHighlighted ? "2px 12px" : "0",
+                    borderRadius: isWordPillPreset ? 12 : undefined,
+                    background:
+                      isWordPillPreset && isHighlighted
+                        ? isKeyword
+                          ? styleCfg.keywordColor
+                          : styleCfg.highlightColor
+                        : "transparent",
+                    color:
+                      isWordPillPreset && isHighlighted
+                        ? "#0F172A"
+                        : isKeyword
+                          ? styleCfg.keywordColor
+                          : isHighlighted
+                            ? styleCfg.highlightColor
+                            : styleCfg.textColor,
                     fontWeight: isKeyword ? 900 : 800,
-                    transition: "color 80ms linear",
+                    textShadow:
+                      isWordPillPreset && isHighlighted ? "none" : undefined,
+                    WebkitTextStroke:
+                      isWordPillPreset && isHighlighted ? "0px" : undefined,
+                    transform:
+                      wordScale !== 1 ? `scale(${wordScale})` : undefined,
+                    opacity: isVisible ? 1 : 0,
+                    transition: "color 60ms linear",
                   }}
                 >
-                  {w.text}
-                  {idx < active.words!.length - 1 ? " " : ""}
+                  {formatText(w.text)}
+                  {idx < wordsToRender.length - 1 ? " " : ""}
                 </span>
               );
             })
           ) : (
-            renderKeywordText(active.text)
+            renderKeywordText(formatText(active.text))
           )}
         </div>
       </div>

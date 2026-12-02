@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import { extractFrameSheet } from "./ffmpeg.js";
 import {
   buildMotionBrollHtml,
   buildStickmanBrollHtml,
@@ -11,15 +12,41 @@ import {
 } from "./hyperframes.js";
 import { startMcpServer } from "./mcp.js";
 import {
+  buildMotionCopySceneHtml,
+  MOTION_COPY_MOVES,
+  type MotionCopyPreset,
+} from "./motionCopy.js";
+import {
   indexBrolls,
   prepareHybridPack,
   prepareProject,
   saveEditPlan,
   verifyProjectCuts,
 } from "./project.js";
-import { renderProject } from "./render.js";
-import { TakeCutSchema } from "./types.js";
+import { REMOTION_SFX_PRESETS, renderProject } from "./render.js";
+import {
+  AspectPresetSchema,
+  CameraMotionTypeSchema,
+  CaptionAnimationSchema,
+  CaptionFontSchema,
+  CaptionPresetSchema,
+  ColorPresetSchema,
+  CutTransitionTypeSchema,
+  TakeCutSchema,
+  VideoEffectTypeSchema,
+} from "./types.js";
 import { z } from "zod";
+
+async function scaffoldAndRenderCli(
+  projectDir: string,
+  sceneId: string,
+  html: string,
+  durationSec: number
+): Promise<void> {
+  await scaffoldHyperframeScene(projectDir, sceneId, { html, durationSec });
+  const res = await renderHyperframeScene(projectDir, sceneId);
+  console.log(JSON.stringify(res, null, 2));
+}
 
 const program = new Command();
 
@@ -114,6 +141,7 @@ program
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const durationSec = Number(opts.duration) || 4.5;
       const html = buildStickmanBrollHtml(sceneId, {
         title: opts.title,
         beats: labels.map((label, i) => ({
@@ -121,14 +149,9 @@ program
           icon: (iconList[i] as any) ?? undefined,
         })),
         placement: opts.placement,
-        durationSec: Number(opts.duration) || 4.5,
+        durationSec,
       });
-      await scaffoldHyperframeScene(projectDir, sceneId, {
-        html,
-        durationSec: Number(opts.duration) || 4.5,
-      });
-      const res = await renderHyperframeScene(projectDir, sceneId);
-      console.log(JSON.stringify(res, null, 2));
+      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }
   );
 
@@ -169,12 +192,7 @@ program
         placement: opts.placement,
         durationSec,
       });
-      await scaffoldHyperframeScene(projectDir, sceneId, {
-        html,
-        durationSec,
-      });
-      const res = await renderHyperframeScene(projectDir, sceneId);
-      console.log(JSON.stringify(res, null, 2));
+      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
     }
   );
 
@@ -236,14 +254,127 @@ program
         quote: opts.quote,
         highlightText: opts.highlight,
       });
-      await scaffoldHyperframeScene(projectDir, sceneId, {
-        html,
+      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
+    }
+  );
+
+program
+  .command("motion-copy <projectDir> <sceneId>")
+  .description("Generate and render Motion-Copy scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)")
+  .requiredOption("--preset <preset>", "Motion-Copy preset name")
+  .requiredOption("--title <title>", "Main headline or brand title")
+  .option("--subtitle <text>", "Optional subtitle")
+  .option("--kicker <text>", "Optional kicker/eyebrow")
+  .option("--items <items>", "Comma-separated steps/words")
+  .option("--url <url>", "URL or handle for end-card")
+  .option("--metric <text>", "Metric text for glass-card")
+  .option("--progress <pct>", "Progress percentage (0-100) for glass-card")
+  .option("--solid", "Use solid background instead of transparent overlay", false)
+  .option("--placement <pos>", "top, center, or bottom-above-captions", "center")
+  .option("--duration <sec>", "Duration in seconds", "4.0")
+  .option("--accent <hex>", "Accent color hex")
+  .option("--bg <hex>", "Background color hex (when --solid)")
+  .action(
+    async (
+      projectDir: string,
+      sceneId: string,
+      opts: {
+        preset: MotionCopyPreset;
+        title: string;
+        subtitle?: string;
+        kicker?: string;
+        items?: string;
+        url?: string;
+        metric?: string;
+        progress?: string;
+        solid: boolean;
+        placement: "top" | "center" | "bottom-above-captions";
+        duration: string;
+        accent?: string;
+        bg?: string;
+      }
+    ) => {
+      const durationSec = Number(opts.duration) || 4.0;
+      const items = opts.items
+        ? opts.items.split(",").map((s) => s.trim()).filter(Boolean)
+        : undefined;
+      const html = buildMotionCopySceneHtml(sceneId, {
+        preset: opts.preset,
+        title: opts.title,
+        subtitle: opts.subtitle,
+        kicker: opts.kicker,
+        items,
+        url: opts.url,
+        metric: opts.metric,
+        progressPct: opts.progress ? Number(opts.progress) : undefined,
+        transparent: opts.solid ? false : undefined,
+        placement: opts.placement,
         durationSec,
+        accentColor: opts.accent,
+        bgColor: opts.bg,
       });
-      const res = await renderHyperframeScene(projectDir, sceneId);
+      await scaffoldAndRenderCli(projectDir, sceneId, html, durationSec);
+    }
+  );
+
+program
+  .command("frame-sheet <videoPath> <outPath>")
+  .description("Extract a timestamped contact sheet grid from a video (from motion-copy)")
+  .option("--start <sec>", "Start timestamp in seconds", "0")
+  .option("--step <sec>", "Interval between frames in seconds", "0.2")
+  .option("--cols <n>", "Grid columns", "4")
+  .option("--rows <n>", "Grid rows", "4")
+  .option("--width <px>", "Tile width in pixels", "360")
+  .action(
+    async (
+      videoPath: string,
+      outPath: string,
+      opts: {
+        start: string;
+        step: string;
+        cols: string;
+        rows: string;
+        width: string;
+      }
+    ) => {
+      const res = await extractFrameSheet(
+        path.resolve(videoPath),
+        path.resolve(outPath),
+        {
+          startSec: Number(opts.start) || 0,
+          stepSec: Number(opts.step) || 0.2,
+          cols: Number(opts.cols) || 4,
+          rows: Number(opts.rows) || 4,
+          tileWidth: Number(opts.width) || 360,
+        }
+      );
       console.log(JSON.stringify(res, null, 2));
     }
   );
+
+program
+  .command("capabilities")
+  .description("Print all available Remotion transitions, effects, captions, SFX, and Motion-Copy moves")
+  .action(() => {
+    console.log(
+      JSON.stringify(
+        {
+          aspectPresets: AspectPresetSchema.options,
+          cutTransitions: CutTransitionTypeSchema.options,
+          cameraMotions: CameraMotionTypeSchema.options,
+          videoEffects: VideoEffectTypeSchema.options,
+          colorPresets: ColorPresetSchema.options,
+          captionFonts: CaptionFontSchema.options,
+          captionPresets: CaptionPresetSchema.options,
+          captionAnimations: CaptionAnimationSchema.options,
+          remotionSfx: Object.keys(REMOTION_SFX_PRESETS).map((k) => `remotion:${k}`),
+          motionCopyMoves: MOTION_COPY_MOVES.map((m) => m.id),
+        },
+        null,
+        2
+      )
+    );
+  });
 
 program
   .command("verify-cuts <projectDir> <planJsonPath>")

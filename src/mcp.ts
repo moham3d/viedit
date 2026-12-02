@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { extractFrameSheet } from "./ffmpeg.js";
 import {
   buildMotionBrollHtml,
   buildStickmanBrollHtml,
@@ -10,14 +12,32 @@ import {
   scaffoldHyperframeScene,
 } from "./hyperframes.js";
 import {
+  BROWSER_FRAME_SHEET_SNIPPET,
+  buildMotionCopySceneHtml,
+  MOTION_COPY_MOVES,
+} from "./motionCopy.js";
+import {
   indexBrolls,
   prepareHybridPack,
   prepareProject,
+  resolveProjectPaths,
   saveEditPlan,
   verifyProjectCuts,
 } from "./project.js";
-import { renderProject } from "./render.js";
-import { EditPlanSchema, TakeCutSchema } from "./types.js";
+import { REMOTION_SFX_PRESETS, renderProject } from "./render.js";
+import {
+  ASPECT_PRESET_DIMENSIONS,
+  AspectPresetSchema,
+  CameraMotionTypeSchema,
+  CaptionAnimationSchema,
+  CaptionFontSchema,
+  CaptionPresetSchema,
+  ColorPresetSchema,
+  CutTransitionTypeSchema,
+  EditPlanSchema,
+  TakeCutSchema,
+  VideoEffectTypeSchema,
+} from "./types.js";
 
 const STICKMAN_ICON_VALUES = [
   "bottle",
@@ -30,25 +50,44 @@ const STICKMAN_ICON_VALUES = [
   "spark",
 ] as const;
 
+const MOTION_COPY_PRESETS = [
+  "whip-blur",
+  "morph-orbit",
+  "node-journey",
+  "blobs-reveal",
+  "glass-card",
+  "word-bars",
+  "liquid-shape",
+  "scramble-title",
+  "end-card",
+  "manifesto-reel",
+] as const;
+
 export const CREATOR_QA_CHECKLIST = [
-  "Mode: edit recorded takes or create a motion video from scratch (or combine both)?",
-  "Hook/overlay position: top safe zone, bottom (above captions), center (scratch), or none?",
-  "Overlay framing: boxed (dark glass card), unboxed (borderless floating), or both?",
-  "Visual / B-roll style: rgb-glitch, holo-pixel, crt-retro (vfx-js shaders), stat-counter, split-compare, quote-highlight (documentary B-rolls), stickman (3-step explainer), standard (GSAP only), or none?",
-  "Caption font: playpen (casual Arabic), cairo (modern geometric), markazi (editorial), or system?",
-  "Caption animation & position: pop / slide-up / fade, at bottom / center / top?",
-  "Color preset: clean, warm, cinematic, crisp, bw, or none?",
-  "Sound effects (autoSfx / sfx): whoosh-in / whoosh-out, pop, tick (counters), thump (comparisons), ding (highlights), shimmer, or none?",
-  "Extra stat/topic callout overlays or B-rolls to highlight key moments?",
+  "Mode: edit recorded takes, create a motion video from scratch, Motion-Copy remake (render_motion_copy_scene), or combine both?",
+  "Aspect ratio: 9:16 (Reels/Shorts/TikTok), 16:9 (YouTube), 4:5 (IG Feed), or 1:1 (Square)?",
+  "Hook / overlay position & framing: top safe zone, bottom (above captions), center, or none — framed boxed (dark glass), unboxed (borderless), or both?",
+  "Cut transitions (cutTransition): none, fade, slide-*, wipe-*, flip-*, cube-*, clock-wipe, iris, push-cut, whip-blur, zoom-crossfade, or flash-cut?",
+  "Camera motion & Remotion effects (cameraMotion / videoEffect / visualEffects): slow-zoom-in, punch-in, ken-burns, handheld, impact-shake | chromatic-aberration, zoom-blur, lens-blur, fisheye, duotone, thermal-vision, pixelate, crt-glitch | vignette, filmGrain, lightLeak, scanlines, particles (snow/rain/starburst)?",
+  "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, stickman, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
+  "Captions: font (playpen, cairo, markazi, system), preset (boxed, clean-shadow, word-pill, neon), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
+  "Color preset: clean, warm, cinematic, crisp, vibrant, moody, teal-orange, vintage, bw, or none?",
+  "Audio & SFX (autoSfx / sfx / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, and background music with auto-ducking?",
+  "Retention & finishing kit: top/bottom progressBar, brandBadge handle/watermark, ctaEndCard, scannable qrUrl overlay, or extra callout moments?",
 ];
 
 async function scaffoldAndRenderMcp(
   projectDir: string,
   sceneId: string,
   html: string,
-  durationSec?: number
+  options?: {
+    durationSec?: number;
+    width?: number;
+    height?: number;
+    fps?: number;
+  }
 ) {
-  await scaffoldHyperframeScene(projectDir, sceneId, { html, durationSec });
+  await scaffoldHyperframeScene(projectDir, sceneId, { html, ...options });
   const rendered = await renderHyperframeScene(projectDir, sceneId);
   return {
     content: [{ type: "text" as const, text: JSON.stringify(rendered, null, 2) }],
@@ -59,11 +98,57 @@ export function createVieditMcpServer(): McpServer {
   const server = new McpServer(
     {
       name: "viedit",
-      version: "0.1.0",
+      version: "0.2.0",
     },
     {
       instructions:
-        "When editing recorded takes or creating a video from scratch with viedit: (1) For recorded footage, run prepare_hybrid_pack, visually inspect [START | ZOOM | END] contactSheets, and prefer cluster-final takes (* / isLastInCluster) — strictly reject phone/script-reading, rehearsal, or off-camera takes. For scratch motion videos, cuts[] may be empty when hyperframes[] or brolls[] are supplied. (2) Run a concise one-shot Q&A covering mode, hook/overlay position, overlay framing (boxed vs unboxed), visual/B-roll preset (rgb-glitch, holo-pixel, crt-retro, stat-counter, split-compare, quote-highlight, stickman, standard, or none), caption font/animation, color preset, SFX, and extra callouts. (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan when cuts[] exist, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
+        "Viedit Creator Mega Suite: (1) For recorded footage, run prepare_hybrid_pack, inspect [START | ZOOM | END] contactSheets, prefer cluster-final takes (* / isLastInCluster), and reject phone/script-reading or off-camera takes. For scratch or Motion-Copy reels, cuts[] may be empty when hyperframes[], brolls[], or ctaEndCard are supplied. For exact reel recreations, call extract_frame_sheet on a reference video and list_viedit_capabilities for Motion-Copy move recipes and Remotion options. (2) Run a concise one-shot Q&A covering mode, aspect ratio, hook position/framing, Remotion cutTransition/cameraMotion/visualEffects, B-roll/Motion-Copy presets, captions (font/preset/animation), colorPreset, SFX/music ducking, and retention finishing kit (progressBar, brandBadge, ctaEndCard, qrUrl). (3) Call verify_cuts and inspect work/thumbs/verify_cuts.jpg before save_edit_plan when cuts[] exist, setting performanceConfirmed: true on each verified acting cut (or cutsVerified: true on the plan).",
+    }
+  );
+
+  server.tool(
+    "list_viedit_capabilities",
+    "List all supported Remotion transitions, camera motions, Remotion effects, color presets, caption presets/animations, SFX presets, and Motion-Copy deterministic move recipes.",
+    {},
+    async () => {
+      const payload = {
+        aspectPresets: ASPECT_PRESET_DIMENSIONS,
+        aspectPresetValues: AspectPresetSchema.options,
+        cutTransitions: CutTransitionTypeSchema.options,
+        cameraMotions: CameraMotionTypeSchema.options,
+        videoEffects: VideoEffectTypeSchema.options,
+        visualEffects: {
+          vignette: "boolean | { enabled, amount, radius }",
+          filmGrain: "boolean | { enabled, amount }",
+          lightLeak: "boolean | { enabled, seed, hueShift, opacity, atSec, durationSec }",
+          scanlines: "boolean | { enabled, opacity }",
+          particles: ["none", "snow", "rain", "starburst"],
+        },
+        colorPresets: ColorPresetSchema.options,
+        captionFonts: CaptionFontSchema.options,
+        captionPresets: CaptionPresetSchema.options,
+        captionAnimations: CaptionAnimationSchema.options,
+        bundledSfx: [
+          "whoosh-in",
+          "whoosh-out",
+          "pop",
+          "shimmer",
+          "tick",
+          "thump",
+          "ding",
+          "swoosh-soft",
+        ],
+        remotionSfxPresets: Object.keys(REMOTION_SFX_PRESETS).map(
+          (k) => `remotion:${k}`
+        ),
+        motionCopyPresets: MOTION_COPY_PRESETS,
+        motionCopyMoves: MOTION_COPY_MOVES,
+        browserFrameSheetSnippet: BROWSER_FRAME_SHEET_SNIPPET,
+        creatorQuestions: CREATOR_QA_CHECKLIST,
+      };
+      return {
+        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+      };
     }
   );
 
@@ -113,6 +198,56 @@ export function createVieditMcpServer(): McpServer {
             ),
           },
         ],
+      };
+    }
+  );
+
+  server.tool(
+    "extract_frame_sheet",
+    "Map any reference video or rendered output into a timestamped cols x rows contact sheet (from motion-copy frame-sheet) for move-by-move inspection or A/B comparison.",
+    {
+      videoPath: z.string().describe("Path to the video file to sample"),
+      outputPath: z
+        .string()
+        .optional()
+        .describe("Optional output JPEG path (defaults to <projectDir>/work/thumbs/frame_sheet.jpg when projectDir is provided, or next to videoPath)"),
+      projectDir: z
+        .string()
+        .optional()
+        .describe("Optional project directory for default output placement"),
+      startSec: z.number().nonnegative().optional(),
+      stepSec: z.number().positive().optional(),
+      cols: z.number().int().min(1).max(10).optional(),
+      rows: z.number().int().min(1).max(10).optional(),
+      tileWidth: z.number().int().min(120).max(1080).optional(),
+    },
+    async ({
+      videoPath,
+      outputPath,
+      projectDir,
+      startSec,
+      stepSec,
+      cols,
+      rows,
+      tileWidth,
+    }) => {
+      const absVideo = path.resolve(videoPath);
+      const defaultOut = projectDir
+        ? path.join(
+            resolveProjectPaths(projectDir).thumbsDir,
+            `${path.parse(absVideo).name}_framesheet.jpg`
+          )
+        : path.join(
+            path.dirname(absVideo),
+            `${path.parse(absVideo).name}_framesheet.jpg`
+          );
+      const result = await extractFrameSheet(
+        absVideo,
+        path.resolve(outputPath ?? defaultOut),
+        { startSec, stepSec, cols, rows, tileWidth }
+      );
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
       };
     }
   );
@@ -207,7 +342,7 @@ export function createVieditMcpServer(): McpServer {
         rtl,
         accentColor,
       });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
     }
   );
 
@@ -219,7 +354,7 @@ export function createVieditMcpServer(): McpServer {
       sceneId: z.string().describe("Unique identifier for the overlay scene"),
       title: z.string().describe("Headline text on the overlay"),
       kicker: z.string().optional().describe("Short uppercase/eyebrow label"),
-      subtitle: z.string().optional().describe("Optional supporting line"),
+      subtitle: z.string().optional().describe("Optional subtitle text"),
       icon: z.enum(STICKMAN_ICON_VALUES).optional(),
       effect: z
         .enum(["rgb-glitch", "holo-pixel", "crt-retro"])
@@ -263,7 +398,7 @@ export function createVieditMcpServer(): McpServer {
         rtl,
         accentColor,
       });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
     }
   );
 
@@ -297,7 +432,56 @@ export function createVieditMcpServer(): McpServer {
     async (args) => {
       const { projectDir, sceneId, durationSec, ...opts } = args;
       const html = buildMotionBrollHtml(sceneId, { ...opts, durationSec });
-      return scaffoldAndRenderMcp(projectDir, sceneId, html, durationSec);
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, { durationSec });
+    }
+  );
+
+  server.tool(
+    "render_motion_copy_scene",
+    "Generate and render high-craft Motion-Copy / system-project scenes (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel) into work/overlays/<sceneId>.webm.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      sceneId: z.string().describe("Unique identifier for the scene"),
+      preset: z.enum(MOTION_COPY_PRESETS).describe("Motion-Copy preset template"),
+      title: z.string().describe("Main headline or brand title"),
+      subtitle: z.string().optional(),
+      kicker: z.string().optional(),
+      items: z
+        .array(z.string())
+        .optional()
+        .describe("List of words/steps for node-journey, word-bars, or manifesto-reel"),
+      url: z.string().optional().describe("URL or handle for end-card"),
+      metric: z.string().optional().describe("Metric display for glass-card"),
+      progressPct: z.number().min(0).max(100).optional(),
+      transparent: z
+        .boolean()
+        .optional()
+        .describe("True for transparent talking-head overlay, false for full-canvas solid scene"),
+      placement: z.enum(["top", "center", "bottom-above-captions"]).optional(),
+      durationSec: z.number().positive().optional(),
+      width: z.number().int().positive().optional(),
+      height: z.number().int().positive().optional(),
+      fps: z.number().int().positive().optional(),
+      rtl: z.boolean().optional(),
+      accentColor: z.string().optional(),
+      bgColor: z.string().optional(),
+      inkColor: z.string().optional(),
+    },
+    async (args) => {
+      const { projectDir, sceneId, durationSec, width, height, fps, ...rest } = args;
+      const html = buildMotionCopySceneHtml(sceneId, {
+        ...rest,
+        durationSec,
+        width,
+        height,
+        fps,
+      });
+      return scaffoldAndRenderMcp(projectDir, sceneId, html, {
+        durationSec,
+        width,
+        height,
+        fps,
+      });
     }
   );
 
@@ -333,7 +517,7 @@ export function createVieditMcpServer(): McpServer {
 
   server.tool(
     "render_video",
-    "Render the final video using Remotion + HyperFrames overlays into output/final.mp4.",
+    "Render the final video using Remotion (transitions, effects, captions, progressBar, ctaEndCard, SFX) + HyperFrames overlays into output/final.mp4.",
     {
       projectDir: z.string().describe("Path to the video project directory"),
       outputPath: z.string().optional().describe("Optional custom output MP4 path"),

@@ -92,6 +92,28 @@ Generate and render documentary motion B-roll or scratch-film scenes (`stat-coun
 npx viedit motion-broll "./my-video" stat_90 --kind stat-counter --title "Minimum Cotton" --value 90 --suffix "%" --source "Study"
 ```
 
+### `motion-copy <projectDir> <sceneId>`
+Generate and render high-craft Motion-Copy / `system-project` scenes (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`) into `work/overlays/<sceneId>.webm`.
+
+```bash
+npx viedit motion-copy "./my-video" hero_whip --preset whip-blur --title "فكرة بتتحرك" --subtitle "بنظام واضح"
+npx viedit motion-copy "./my-video" full_manifesto --preset manifesto-reel --title "يلا نبدأ" --items "ابدأ بالهيكل,اعمل إيقاع,ادّي معنى" --solid --duration 9
+```
+
+### `frame-sheet <videoPath> <outPath>`
+Extract a timestamped contact sheet grid from a reference reel or rendered video (`--start`, `--step`, `--cols`, `--rows`, `--width`).
+
+```bash
+npx viedit frame-sheet "./ref.mp4" "./work/thumbs/ref_sheet.jpg" --start 0 --step 0.2 --cols 4 --rows 4
+```
+
+### `capabilities`
+Print all available Remotion transitions, camera motions, Remotion video/visual effects, color presets, caption styles, SFX presets, and Motion-Copy moves.
+
+```bash
+npx viedit capabilities
+```
+
 ### `verify-cuts <projectDir> <planJsonPath>`
 Extract zoomed `[START | ZOOM | END]` verification frames into `work/thumbs/verify_cuts.jpg` and check cuts for short fragments, off-camera framing, and earlier multi-take cluster overlaps.
 

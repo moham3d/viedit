@@ -16,11 +16,17 @@ import {
 } from "../src/hyperframes.js";
 import { CREATOR_QA_CHECKLIST } from "../src/mcp.js";
 import {
+  buildMotionCopySceneHtml,
+  MOTION_COPY_MOVES,
+  type MotionCopyPreset,
+} from "../src/motionCopy.js";
+import {
   computeMinReadableSec,
   resolveProjectPaths,
   saveEditPlan,
 } from "../src/project.js";
 import { computeTotalFrames } from "../src/remotion/Root.js";
+import { computeCutTimeline } from "../src/remotion/timeline.js";
 import { EditPlanSchema } from "../src/types.js";
 
 describe("Viedit core pipeline", () => {
@@ -242,5 +248,85 @@ describe("Viedit core pipeline", () => {
 
     expect(computeMinReadableSec("Hello world")).toBeGreaterThanOrEqual(1.2);
     expect(computeMinReadableSec("这是一个长一点的中文字幕测试句子")).toBeGreaterThan(3.0);
+  });
+
+  it("resolves aspect presets, cut transitions, Remotion effects, and CTA end cards", () => {
+    const landscapePlan = EditPlanSchema.parse({
+      aspectPreset: "16:9",
+      cutTransition: { type: "whip-blur", durationSec: 0.5, timing: "spring" },
+      cameraMotion: "punch-in",
+      videoEffect: "chromatic-aberration",
+      visualEffects: {
+        vignette: true,
+        filmGrain: { enabled: true, amount: 0.1 },
+        lightLeak: true,
+        particles: "snow",
+      },
+      captionStyle: {
+        font: "cairo",
+        preset: "word-pill",
+        animation: "karaoke-pill",
+      },
+      progressBar: { enabled: true, position: "top" },
+      brandBadge: { text: "@creator", position: "top-left" },
+      ctaEndCard: { title: "Follow for more", durationSec: 2 },
+      cuts: [
+        { clip: "a.mp4", startSec: 0, endSec: 2 },
+        { clip: "b.mp4", startSec: 0, endSec: 2, transition: { type: "clock-wipe", durationSec: 0.5 } },
+      ],
+    });
+
+    expect(landscapePlan.width).toBe(1920);
+    expect(landscapePlan.height).toBe(1080);
+
+    const tl = computeCutTimeline(landscapePlan);
+    // 60 frames + 60 frames - 15 overlap = 105 cut frames + 60 CTA frames = 165
+    expect(tl.totalCutFrames).toBe(105);
+    expect(tl.transitionAtSecs.length).toBe(1);
+    expect(tl.ctaStartFrame).toBe(105);
+    expect(tl.totalFrames).toBe(165);
+    expect(computeTotalFrames(landscapePlan)).toBe(165);
+  });
+
+  it("builds deterministic Motion-Copy scenes for every preset and exposes move cookbook", () => {
+    const presets: MotionCopyPreset[] = [
+      "whip-blur",
+      "morph-orbit",
+      "node-journey",
+      "blobs-reveal",
+      "glass-card",
+      "word-bars",
+      "liquid-shape",
+      "scramble-title",
+      "end-card",
+      "manifesto-reel",
+    ];
+
+    for (const preset of presets) {
+      const html = buildMotionCopySceneHtml(`mc_${preset}`, {
+        preset,
+        title: "فكرة بتتحرك",
+        subtitle: "بنظام واضح",
+        items: ["ابدأ بالهيكل", "اعمل إيقاع", "ادّي معنى"],
+        url: "example.com",
+        metric: "98%",
+        progressPct: 92,
+      });
+      expect(html).toContain(`data-composition-id="mc_${preset}"`);
+      expect(html).toContain("window.__timelines");
+      expect(html).toContain('dir="rtl"');
+    }
+
+    expect(MOTION_COPY_MOVES.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("includes transitions, Remotion effects, Motion-Copy, and finishing kit in Q&A checklist", () => {
+    const joined = CREATOR_QA_CHECKLIST.join("\n");
+    expect(joined).toContain("cutTransition");
+    expect(joined).toContain("whip-blur");
+    expect(joined).toContain("lightLeak");
+    expect(joined).toContain("word-pill");
+    expect(joined).toContain("progressBar");
+    expect(joined).toContain("ctaEndCard");
   });
 });

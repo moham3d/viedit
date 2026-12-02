@@ -4,9 +4,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
+import * as remotionSfx from "@remotion/sfx";
 import { normalizeClipAudio } from "./ffmpeg.js";
 import { renderHyperframeScene } from "./hyperframes.js";
 import { loadEditPlan, resolveProjectPaths } from "./project.js";
+import { computeCutTimeline } from "./remotion/timeline.js";
 import type { EditPlan } from "./types.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -211,6 +213,29 @@ function resolveSfxPath(asset: string, rootDir: string): string | null {
   return candidates.find((p) => fs.existsSync(p)) ?? null;
 }
 
+export const REMOTION_SFX_PRESETS = remotionSfx as Record<string, string>;
+
+function resolveSfxSource(
+  asset: string,
+  rootDir: string
+): { kind: "file"; path: string } | { kind: "url"; url: string } | null {
+  if (/^https?:\/\//i.test(asset)) {
+    return { kind: "url", url: asset };
+  }
+  if (asset.startsWith("remotion:")) {
+    const key = asset.slice("remotion:".length).trim();
+    const url = REMOTION_SFX_PRESETS[key];
+    return typeof url === "string" ? { kind: "url", url } : null;
+  }
+  const localPath = resolveSfxPath(asset, rootDir);
+  if (localPath) return { kind: "file", path: localPath };
+  const directRemotion = REMOTION_SFX_PRESETS[asset];
+  if (typeof directRemotion === "string") {
+    return { kind: "url", url: directRemotion };
+  }
+  return null;
+}
+
 export async function renderProject(
   projectDir: string,
   options?: RenderProjectOptions
@@ -264,7 +289,8 @@ export async function renderProject(
     resolvedHyperframes[hf.sceneId] = rendered.outputPath;
   }
 
-  // 3b. Collect SFX events (manual + autoSfx on hooks and B-rolls)
+  // 3b. Collect SFX events (manual + autoSfx on hooks, B-rolls, and transitions)
+  const timeline = computeCutTimeline(plan);
   const rawSfxEvents = [...(plan.sfx ?? [])];
   if (plan.autoSfx) {
     const vol = plan.autoSfx.volume ?? 0.35;
@@ -285,30 +311,64 @@ export async function renderProject(
         rawSfxEvents.push({ asset: plan.autoSfx.brollIn, atSec: br.startSec, volume: vol });
       }
     }
+    if (plan.autoSfx.transition) {
+      for (const tSec of timeline.transitionAtSecs) {
+        rawSfxEvents.push({
+          asset: plan.autoSfx.transition,
+          atSec: Math.max(0, Number((tSec - 0.08).toFixed(3))),
+          volume: vol,
+        });
+      }
+    }
   }
   const sfxFileMap: Record<string, string> = {};
-  const validSfx: { key: string; atSec: number; volume: number }[] = [];
+  const validSfx: Array<
+    | { kind: "file"; key: string; atSec: number; volume: number }
+    | { kind: "url"; url: string; atSec: number; volume: number }
+  > = [];
   rawSfxEvents.forEach((ev, idx) => {
-    const p = resolveSfxPath(ev.asset, paths.rootDir);
-    if (p) {
+    const resolved = resolveSfxSource(ev.asset, paths.rootDir);
+    if (!resolved) return;
+    if (resolved.kind === "file") {
       const key = `sfx_${idx}`;
-      sfxFileMap[key] = p;
-      validSfx.push({ key, atSec: ev.atSec, volume: ev.volume });
+      sfxFileMap[key] = resolved.path;
+      validSfx.push({ kind: "file", key, atSec: ev.atSec, volume: ev.volume });
+    } else {
+      validSfx.push({ kind: "url", url: resolved.url, atSec: ev.atSec, volume: ev.volume });
     }
   });
 
-  let audioTrackConfig: { key: string; startSec: number; volume: number } | null = null;
+  let audioTrackConfig: {
+    url?: string;
+    key?: string;
+    startSec: number;
+    volume: number;
+    duckDuringSpeech: boolean;
+    duckVolume: number;
+  } | null = null;
   if (plan.audioTrack) {
-    const trackPath = resolveSfxPath(plan.audioTrack.asset, paths.rootDir);
-    if (!trackPath) {
+    const resolvedTrack = resolveSfxSource(plan.audioTrack.asset, paths.rootDir);
+    if (!resolvedTrack) {
       throw new Error(`Audio track not found: ${plan.audioTrack.asset}`);
     }
-    sfxFileMap.audio_track = trackPath;
-    audioTrackConfig = {
-      key: "audio_track",
-      startSec: plan.audioTrack.startSec,
-      volume: plan.audioTrack.volume,
-    };
+    if (resolvedTrack.kind === "file") {
+      sfxFileMap.audio_track = resolvedTrack.path;
+      audioTrackConfig = {
+        key: "audio_track",
+        startSec: plan.audioTrack.startSec,
+        volume: plan.audioTrack.volume,
+        duckDuringSpeech: plan.audioTrack.duckDuringSpeech,
+        duckVolume: plan.audioTrack.duckVolume,
+      };
+    } else {
+      audioTrackConfig = {
+        url: resolvedTrack.url,
+        startSec: plan.audioTrack.startSec,
+        volume: plan.audioTrack.volume,
+        duckDuringSpeech: plan.audioTrack.duckDuringSpeech,
+        duckVolume: plan.audioTrack.duckVolume,
+      };
+    }
   }
 
   // 4. Bundle & render with Remotion
@@ -327,15 +387,19 @@ export async function renderProject(
     resolvedBrolls: brollServer.urlMap,
     resolvedHyperframes: hfServer.urlMap,
     resolvedSfx: validSfx.map((s) => ({
-      url: sfxServer.urlMap[s.key],
+      url: s.kind === "file" ? sfxServer.urlMap[s.key] : s.url,
       atSec: s.atSec,
       volume: s.volume,
     })),
     resolvedAudioTrack: audioTrackConfig
       ? {
-          url: sfxServer.urlMap[audioTrackConfig.key],
+          url: audioTrackConfig.key
+            ? sfxServer.urlMap[audioTrackConfig.key]
+            : audioTrackConfig.url!,
           startSec: audioTrackConfig.startSec,
           volume: audioTrackConfig.volume,
+          duckDuringSpeech: audioTrackConfig.duckDuringSpeech,
+          duckVolume: audioTrackConfig.duckVolume,
         }
       : null,
     fontUrls: fontServer.urlMap,
