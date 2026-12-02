@@ -140,6 +140,55 @@ npx viedit render "./my-video"
 npx viedit render "./my-video" --out "./my-video/output/cut_v2.mp4"
 ```
 
+### `elevenlabs-voices`
+List available ElevenLabs voices (`--search`, `--category`, `--limit`, `--project`).
+
+```bash
+npx viedit elevenlabs-voices --category premade
+```
+
+### `elevenlabs-tts <projectDir>`
+Generate ElevenLabs TTS voiceover MP3 into `<projectDir>/audio/` (defaults to `eleven_v4` and George `JBFqnCBsd6RMkjVDRZzb`).
+
+```bash
+npx viedit elevenlabs-tts "./my-video" --text "مرحبا بكم في هذا الفيديو" --lang ar --name voiceover.mp3
+```
+
+### `elevenlabs-sfx <projectDir>`
+Generate a custom sound effect MP3 into `<projectDir>/sfx/` (defaults to `eleven_text_to_sound_v3`).
+
+```bash
+npx viedit elevenlabs-sfx "./my-video" --text "Crisp cinematic whoosh impact" --duration 1.2 --name whoosh_hit.mp3
+```
+
+### `elevenlabs-music <projectDir>`
+Generate background music MP3 into `<projectDir>/audio/` (defaults to `music_v2_5`, instrumental).
+
+```bash
+npx viedit elevenlabs-music "./my-video" --prompt "Modern upbeat lo-fi tech beat" --length-ms 30000 --name bg_beat.mp3
+```
+
+### `elevenlabs-isolate <projectDir> <inputPath>`
+Remove background noise and isolate clean speech via ElevenLabs Voice Isolator (with optional `--apply-to-video`).
+
+```bash
+npx viedit elevenlabs-isolate "./my-video" "take1.mp4" --apply-to-video
+```
+
+### `elevenlabs-stt <projectDir> <inputPath>`
+Transcribe audio or video via ElevenLabs Scribe (`scribe_v3`) into word-timed `CaptionSegment[]` JSON.
+
+```bash
+npx viedit elevenlabs-stt "./my-video" "work/hybrid_speech.mp3" --lang ar
+```
+
+### `elevenlabs-voice-change <projectDir> <inputPath>`
+Transform speaker voice in audio or video via ElevenLabs Voice Changer (`eleven_multilingual_sts_v2`).
+
+```bash
+npx viedit elevenlabs-voice-change "./my-video" "audio/voiceover.mp3" --voice JBFqnCBsd6RMkjVDRZzb
+```
+
 ### `mcp`
 Start the Viedit MCP stdio server.
 

@@ -35,17 +35,25 @@ export function runBinary(
   cwd?: string
 ): Promise<ExecResult> {
   return new Promise((resolve, reject) => {
+    const ffmpegPath = resolveFfmpegPath();
+    const ffprobePath = resolveFfprobePath();
     const extraDirs = [
-      path.dirname(resolveFfmpegPath()),
-      path.dirname(resolveFfprobePath()),
+      path.dirname(ffmpegPath),
+      path.dirname(ffprobePath),
     ].filter((d) => d && d !== ".");
     const pathKey =
       Object.keys(process.env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
     const currentPath = process.env[pathKey] ?? "";
-    const env = {
+    const env: NodeJS.ProcessEnv = {
       ...process.env,
       [pathKey]: [...extraDirs, currentPath].filter(Boolean).join(path.delimiter),
     };
+    if (!env.HYPERFRAMES_FFMPEG_PATH && fs.existsSync(ffmpegPath)) {
+      env.HYPERFRAMES_FFMPEG_PATH = ffmpegPath;
+    }
+    if (!env.HYPERFRAMES_FFPROBE_PATH && fs.existsSync(ffprobePath)) {
+      env.HYPERFRAMES_FFPROBE_PATH = ffprobePath;
+    }
     const isWinCmd = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
     const child = spawn(bin, args, {
       cwd,

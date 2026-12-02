@@ -45,6 +45,11 @@ export interface VieditCompositionProps {
   resolvedBrolls: Record<string, string>;
   resolvedHyperframes: Record<string, string>;
   resolvedSfx?: ResolvedSfx[];
+  resolvedVoiceover?: {
+    url: string;
+    startSec: number;
+    volume: number;
+  } | null;
   resolvedAudioTrack?: {
     url: string;
     startSec: number;
@@ -143,6 +148,7 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
   resolvedBrolls,
   resolvedHyperframes,
   resolvedSfx = [],
+  resolvedVoiceover = null,
   resolvedAudioTrack = null,
   fontUrls = {},
 }) => {
@@ -380,6 +386,15 @@ export const VieditComposition: React.FC<VieditCompositionProps> = ({
           durationInFrames={timeline.ctaDurationFrames}
         >
           <CtaEndCardScene config={plan.ctaEndCard} qrUrl={plan.qrUrl} />
+        </Sequence>
+      ) : null}
+
+      {/* Optional voiceover track (e.g. ElevenLabs TTS narration) */}
+      {resolvedVoiceover ? (
+        <Sequence
+          from={Math.max(0, Math.round(resolvedVoiceover.startSec * fps))}
+        >
+          <Audio src={resolvedVoiceover.url} volume={resolvedVoiceover.volume} />
         </Sequence>
       ) : null}
 

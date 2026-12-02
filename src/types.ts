@@ -262,6 +262,15 @@ export const AudioTrackSchema = z.object({
 
 export type AudioTrack = z.infer<typeof AudioTrackSchema>;
 
+export const VoiceoverTrackSchema = z.object({
+  asset: z.string().min(1),
+  startSec: z.number().nonnegative().default(0),
+  volume: z.number().min(0).max(2).default(1),
+  durationSec: z.number().positive().optional(),
+});
+
+export type VoiceoverTrack = z.infer<typeof VoiceoverTrackSchema>;
+
 export const ProgressBarSchema = z.object({
   enabled: z.boolean().default(true),
   position: z.enum(["top", "bottom"]).default("top"),
@@ -313,6 +322,7 @@ const EditPlanBaseSchema = z.object({
   captionStyle: CaptionStyleSchema.optional(),
   sfx: z.array(SfxEventSchema).default([]),
   autoSfx: AutoSfxSchema.optional(),
+  voiceover: VoiceoverTrackSchema.optional(),
   audioTrack: AudioTrackSchema.optional(),
   progressBar: ProgressBarSchema.optional(),
   brandBadge: BrandBadgeSchema.optional(),

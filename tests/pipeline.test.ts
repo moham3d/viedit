@@ -3,6 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  loadElevenLabsEnv,
+  parseEnvContent,
+  slugifyAudioFilename,
+  transcriptWordsToCaptions,
+} from "../src/elevenlabs.js";
+import {
   classifySpeechSegments,
   mergeOverlappingSegments,
   parseFps,
@@ -328,5 +334,77 @@ describe("Viedit core pipeline", () => {
     expect(joined).toContain("word-pill");
     expect(joined).toContain("progressBar");
     expect(joined).toContain("ctaEndCard");
+    expect(joined).toContain("ElevenLabs");
+  });
+
+  it("parses env content, loads project env safely, and slugifies audio filenames", async () => {
+    const parsed = parseEnvContent(
+      [
+        "# comment",
+        'ELEVENLABS_API_KEY="sk_test_123"',
+        "export ELEVENLABS_DEFAULT_VOICE_ID='voice_abc'",
+        "EMPTY_VAR=",
+      ].join("\n")
+    );
+    expect(parsed.ELEVENLABS_API_KEY).toBe("sk_test_123");
+    expect(parsed.ELEVENLABS_DEFAULT_VOICE_ID).toBe("voice_abc");
+    expect(parsed.EMPTY_VAR).toBe("");
+
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "viedit-env-"));
+    const prevVal = process.env.VIEDIT_TEST_ENV_KEY;
+    delete process.env.VIEDIT_TEST_ENV_KEY;
+    try {
+      await fs.promises.writeFile(
+        path.join(tmpDir, ".env"),
+        "VIEDIT_TEST_ENV_KEY=loaded_from_project\n",
+        "utf8"
+      );
+      loadElevenLabsEnv(tmpDir);
+      expect(process.env.VIEDIT_TEST_ENV_KEY).toBe("loaded_from_project");
+    } finally {
+      if (prevVal === undefined) delete process.env.VIEDIT_TEST_ENV_KEY;
+      else process.env.VIEDIT_TEST_ENV_KEY = prevVal;
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    }
+
+    expect(slugifyAudioFilename("My Hook Hit!", "sfx", ".mp3")).toBe("My_Hook_Hit.mp3");
+    expect(slugifyAudioFilename("intro.wav", "voiceover")).toBe("intro.wav");
+  });
+
+  it("converts ElevenLabs Scribe word tokens to RTL/LTR CaptionSegment[] and supports voiceover + music ducking", () => {
+    const captions = transcriptWordsToCaptions(
+      [
+        { text: "أهلاً", start: 0.0, end: 0.35, type: "word" },
+        { text: " ", start: 0.35, end: 0.38, type: "spacing" },
+        { text: "بكم", start: 0.38, end: 0.7, type: "word" },
+        { text: "في", start: 0.72, end: 0.9, type: "word" },
+        { text: "فيديت.", start: 0.92, end: 1.4, type: "word" },
+        { text: "Build", start: 2.1, end: 2.4, type: "word" },
+        { text: "fast.", start: 2.45, end: 2.9, type: "word" },
+      ],
+      { maxWordsPerCaption: 6 }
+    );
+    expect(captions.length).toBe(2);
+    expect(captions[0].rtl).toBe(true);
+    expect(captions[0].text).toBe("أهلاً بكم في فيديت.");
+    expect(captions[0].words?.length).toBe(4);
+    expect(captions[1].rtl).toBe(false);
+    expect(captions[1].text).toBe("Build fast.");
+
+    const scratchVoPlan = EditPlanSchema.parse({
+      hyperframes: [{ sceneId: "hero", startSec: 0, endSec: 4 }],
+      voiceover: { asset: "audio/voiceover.mp3", startSec: 0, volume: 1, durationSec: 4.5 },
+      audioTrack: {
+        asset: "audio/music.mp3",
+        startSec: 0,
+        volume: 0.6,
+        duckDuringSpeech: true,
+        duckVolume: 0.2,
+      },
+      captions,
+    });
+    const tl = computeCutTimeline(scratchVoPlan);
+    expect(tl.speechIntervals.length).toBe(2);
+    expect(tl.totalFrames).toBe(135);
   });
 });

@@ -21,7 +21,6 @@ import { scanlines } from "@remotion/effects/scanlines";
 import { snowFall } from "@remotion/effects/snow-fall";
 import { starburst } from "@remotion/effects/starburst";
 import { thermalVision } from "@remotion/effects/thermal-vision";
-import { vignette } from "@remotion/effects/vignette";
 import { whiteNoise } from "@remotion/effects/white-noise";
 import { zoomBlur } from "@remotion/effects/zoom-blur";
 import QRCode from "qrcode";
@@ -275,23 +274,36 @@ export const VisualEffectsLayer: React.FC<{
         </AbsoluteFill>
       ) : null}
 
-      {leakCfg ? (
-        <Sequence
-          from={Math.max(0, Math.round(leakCfg.atSec * fps))}
-          durationInFrames={Math.max(1, Math.round(leakCfg.durationSec * fps))}
-        >
-          <AbsoluteFill
-            style={{ mixBlendMode: "screen", opacity: leakCfg.opacity }}
+      {leakCfg ? (() => {
+        const lw = Math.max(240, Math.round(width / 4));
+        const lh = Math.max(135, Math.round(height / 4));
+        return (
+          <Sequence
+            from={Math.max(0, Math.round(leakCfg.atSec * fps))}
+            durationInFrames={Math.max(1, Math.round(leakCfg.durationSec * fps))}
           >
-            <LightLeak
-              seed={leakCfg.seed}
-              hueShift={leakCfg.hueShift}
-              width={width}
-              height={height}
-            />
-          </AbsoluteFill>
-        </Sequence>
-      ) : null}
+            <AbsoluteFill
+              style={{ mixBlendMode: "screen", opacity: leakCfg.opacity }}
+            >
+              <div
+                style={{
+                  width: lw,
+                  height: lh,
+                  transform: `scale(${(width / lw).toFixed(4)}, ${(height / lh).toFixed(4)})`,
+                  transformOrigin: "top left",
+                }}
+              >
+                <LightLeak
+                  seed={leakCfg.seed}
+                  hueShift={leakCfg.hueShift}
+                  width={lw}
+                  height={lh}
+                />
+              </div>
+            </AbsoluteFill>
+          </Sequence>
+        );
+      })() : null}
 
       {scanCfg ? (
         <AbsoluteFill style={{ mixBlendMode: "multiply", opacity: scanCfg.opacity }}>
@@ -311,36 +323,40 @@ export const VisualEffectsLayer: React.FC<{
         </AbsoluteFill>
       ) : null}
 
-      {grainCfg ? (
-        <AbsoluteFill
-          style={{
-            mixBlendMode: "overlay",
-            opacity: Math.min(1, grainCfg.amount * 2.5),
-          }}
-        >
-          <Solid
-            width={width}
-            height={height}
-            color="#808080"
-            effects={[whiteNoise({ amount: 0.35, seed: frame })]}
-          />
-        </AbsoluteFill>
-      ) : null}
+      {grainCfg ? (() => {
+        const gw = Math.max(320, Math.round(width / 2));
+        const gh = Math.max(180, Math.round(height / 2));
+        return (
+          <AbsoluteFill
+            style={{
+              mixBlendMode: "overlay",
+              opacity: Math.min(1, grainCfg.amount * 2.5),
+            }}
+          >
+            <div
+              style={{
+                width: gw,
+                height: gh,
+                transform: `scale(${(width / gw).toFixed(4)}, ${(height / gh).toFixed(4)})`,
+                transformOrigin: "top left",
+              }}
+            >
+              <Solid
+                width={gw}
+                height={gh}
+                color="#808080"
+                effects={[whiteNoise({ amount: 0.35, seed: frame })]}
+              />
+            </div>
+          </AbsoluteFill>
+        );
+      })() : null}
 
       {vigCfg ? (
-        <Solid
-          width={width}
-          height={height}
-          color="transparent"
-          effects={[
-            vignette({
-              amount: vigCfg.amount,
-              radius: vigCfg.radius,
-              feather: 0.38,
-              color: "#000000",
-              mode: "color",
-            }),
-          ]}
+        <AbsoluteFill
+          style={{
+            background: `radial-gradient(ellipse at 50% 50%, rgba(0,0,0,0) ${Math.round(vigCfg.radius * 72)}%, rgba(0,0,0,${vigCfg.amount}) 100%)`,
+          }}
         />
       ) : null}
     </AbsoluteFill>

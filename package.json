@@ -20,6 +20,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
+    "@elevenlabs/elevenlabs-js": "^2.81.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@remotion/bundler": "^4.0.547",
     "@remotion/cli": "^4.0.547",

@@ -3,6 +3,17 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import {
+  changeElevenlabsVoice,
+  generateElevenlabsMusic,
+  generateElevenlabsSfx,
+  generateElevenlabsVoiceover,
+  isolateElevenlabsVoice,
+  listElevenlabsVoices,
+  loadElevenLabsEnv,
+  POPULAR_ELEVENLABS_VOICES,
+  transcribeElevenlabsAudio,
+} from "./elevenlabs.js";
 import { extractFrameSheet } from "./ffmpeg.js";
 import {
   buildMotionBrollHtml,
@@ -72,7 +83,7 @@ export const CREATOR_QA_CHECKLIST = [
   "Visual / B-roll & Motion-Copy presets: rgb-glitch, holo-pixel, crt-retro (vfx-js), stat-counter, split-compare, quote-highlight, stickman, or Motion-Copy (whip-blur, morph-orbit, node-journey, blobs-reveal, glass-card, word-bars, liquid-shape, scramble-title, end-card, manifesto-reel)?",
   "Captions: font (playpen, cairo, markazi, system), preset (boxed, clean-shadow, word-pill, neon), animation (pop, slide-up, fade, karaoke-pill, typewriter, bounce, none), position (bottom, center, top)?",
   "Color preset: clean, warm, cinematic, crisp, vibrant, moody, teal-orange, vintage, bw, or none?",
-  "Audio & SFX (autoSfx / sfx / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, and background music with auto-ducking?",
+  "Audio & SFX (autoSfx / sfx / voiceover / audioTrack): bundled SFX (whoosh-in, whoosh-out, pop, tick, thump, ding, swoosh-soft, shimmer), Remotion SFX (remotion:whip, remotion:whoosh, remotion:vineBoom, remotion:shutterModern, etc.), transition SFX, background music with auto-ducking, or ElevenLabs voiceover / custom SFX / generated music / voice isolation / Scribe captions?",
   "Retention & finishing kit: top/bottom progressBar, brandBadge handle/watermark, ctaEndCard, scannable qrUrl overlay, or extra callout moments?",
 ];
 
@@ -85,10 +96,12 @@ async function scaffoldAndRenderMcp(
     width?: number;
     height?: number;
     fps?: number;
+    format?: "webm" | "mp4";
   }
 ) {
-  await scaffoldHyperframeScene(projectDir, sceneId, { html, ...options });
-  const rendered = await renderHyperframeScene(projectDir, sceneId);
+  const { format, ...scaffoldOpts } = options ?? {};
+  await scaffoldHyperframeScene(projectDir, sceneId, { html, ...scaffoldOpts });
+  const rendered = await renderHyperframeScene(projectDir, sceneId, { format });
   return {
     content: [{ type: "text" as const, text: JSON.stringify(rendered, null, 2) }],
   };
@@ -141,6 +154,16 @@ export function createVieditMcpServer(): McpServer {
         remotionSfxPresets: Object.keys(REMOTION_SFX_PRESETS).map(
           (k) => `remotion:${k}`
         ),
+        elevenlabsAudioTools: [
+          "elevenlabs_list_voices",
+          "elevenlabs_generate_voiceover",
+          "elevenlabs_generate_sfx",
+          "elevenlabs_generate_music",
+          "elevenlabs_isolate_voice",
+          "elevenlabs_transcribe_audio",
+          "elevenlabs_change_voice",
+        ],
+        popularElevenlabsVoices: POPULAR_ELEVENLABS_VOICES,
         motionCopyPresets: MOTION_COPY_PRESETS,
         motionCopyMoves: MOTION_COPY_MOVES,
         browserFrameSheetSnippet: BROWSER_FRAME_SHEET_SNIPPET,
@@ -280,8 +303,12 @@ export function createVieditMcpServer(): McpServer {
       width: z.number().int().positive().optional(),
       height: z.number().int().positive().optional(),
       fps: z.number().int().positive().optional(),
+      format: z
+        .enum(["webm", "mp4"])
+        .optional()
+        .describe("Output format: webm (VP9 alpha overlay) or mp4 (fast solid H.264 scene)"),
     },
-    async ({ projectDir, sceneId, html, durationSec, width, height, fps }) => {
+    async ({ projectDir, sceneId, html, durationSec, width, height, fps, format }) => {
       if (html) {
         await scaffoldHyperframeScene(projectDir, sceneId, {
           html,
@@ -291,7 +318,7 @@ export function createVieditMcpServer(): McpServer {
           fps,
         });
       }
-      const rendered = await renderHyperframeScene(projectDir, sceneId);
+      const rendered = await renderHyperframeScene(projectDir, sceneId, { format });
       return {
         content: [{ type: "text", text: JSON.stringify(rendered, null, 2) }],
       };
@@ -516,6 +543,177 @@ export function createVieditMcpServer(): McpServer {
   );
 
   server.tool(
+    "elevenlabs_list_voices",
+    "List available ElevenLabs voices (premade, cloned, or search by keyword/category) for voiceover and voice changing.",
+    {
+      projectDir: z.string().optional().describe("Optional project directory to check for .env overrides"),
+      search: z.string().optional().describe("Optional search query (voice name or description)"),
+      category: z.string().optional().describe("Optional category filter (e.g. premade, cloned, generated)"),
+      voiceType: z.string().optional().describe("Optional voice type filter"),
+      pageSize: z.number().int().min(1).max(100).optional(),
+    },
+    async ({ projectDir, search, category, voiceType, pageSize }) => {
+      const result = await listElevenlabsVoices(projectDir, {
+        search,
+        category,
+        voiceType,
+        pageSize,
+      });
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_generate_voiceover",
+    "Generate realistic TTS voiceover audio via ElevenLabs (default eleven_v4) into <projectDir>/audio/<name>.mp3, returning assetRef & durationSec for EditPlan.voiceover.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      text: z.string().min(1).describe("Script text to synthesize (supports 90+ languages including Arabic and English)"),
+      voiceId: z.string().optional().describe("ElevenLabs voice ID (defaults to George: JBFqnCBsd6RMkjVDRZzb)"),
+      modelId: z
+        .enum([
+          "eleven_v4",
+          "eleven_v4_turbo",
+          "eleven_flash_v2_5",
+          "eleven_flash_v2",
+          "eleven_multilingual_v2",
+          "eleven_v3",
+        ])
+        .optional()
+        .describe("ElevenLabs TTS model (defaults to eleven_v4)"),
+      languageCode: z.string().optional().describe("Optional ISO 639-1 language code (e.g. ar, en)"),
+      stability: z.number().min(0).max(1).optional(),
+      similarityBoost: z.number().min(0).max(1).optional(),
+      style: z.number().min(0).max(1).optional().describe("v2/v3 models only"),
+      speed: z.number().min(0.25).max(4).optional().describe("v2/v3 models only"),
+      applyTextNormalization: z.enum(["auto", "on", "off"]).optional(),
+      previousText: z.string().optional(),
+      nextText: z.string().optional(),
+      outputName: z.string().optional().describe("Output filename inside audio/ (default voiceover.mp3)"),
+      outputPath: z.string().optional().describe("Optional explicit output file path"),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await generateElevenlabsVoiceover(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_generate_sfx",
+    "Generate custom sound effects from a text prompt via ElevenLabs (default eleven_text_to_sound_v3) into <projectDir>/sfx/<name>.mp3.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      text: z.string().min(1).describe("Sound effect description (e.g. 'Crisp cinematic whoosh impact')"),
+      modelId: z
+        .enum(["eleven_text_to_sound_v3", "eleven_text_to_sound_v2"])
+        .optional()
+        .describe("SFX model (defaults to eleven_text_to_sound_v3)"),
+      durationSeconds: z.number().min(0.5).max(30).optional(),
+      promptInfluence: z.number().min(0).max(1).optional(),
+      loop: z.boolean().optional().describe("Generate seamlessly looping SFX"),
+      outputName: z.string().optional().describe("Output filename inside sfx/"),
+      outputPath: z.string().optional().describe("Optional explicit output file path"),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await generateElevenlabsSfx(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_generate_music",
+    "Generate background music tracks via ElevenLabs Music API (default music_v2_5) into <projectDir>/audio/<name>.mp3 for EditPlan.audioTrack.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      prompt: z.string().min(1).describe("Music description (genre, mood, instrumentation, tempo)"),
+      musicLengthMs: z.number().int().min(3000).max(600000).optional().describe("Duration in ms (3000-600000)"),
+      modelId: z.enum(["music_v2_5", "music_v2", "music_v1"]).optional(),
+      forceInstrumental: z.boolean().optional().describe("Guarantee instrumental output (default true)"),
+      outputName: z.string().optional().describe("Output filename inside audio/ (default music.mp3)"),
+      outputPath: z.string().optional().describe("Optional explicit output file path"),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await generateElevenlabsMusic(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_isolate_voice",
+    "Remove background noise/ambience and isolate clean speech from an audio or video clip via ElevenLabs Voice Isolator.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      inputPath: z.string().describe("Clip filename in clips/ or root, or path to audio/video file"),
+      fileFormat: z.enum(["other", "pcm_s16le_16"]).optional(),
+      applyToVideo: z.boolean().optional().describe("When true and input is a video, mux isolated audio into work/isolated/<clip>.mp4"),
+      outputPath: z.string().optional().describe("Optional explicit audio output path"),
+      outputVideoPath: z.string().optional().describe("Optional explicit remuxed video output path"),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await isolateElevenlabsVoice(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_transcribe_audio",
+    "Transcribe audio or video clips via ElevenLabs Scribe (default scribe_v3) into word-timed EditPlan captions[] and save transcript JSON.",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      inputPath: z.string().describe("Clip filename, work/hybrid_speech.mp3, audio/voiceover.mp3, or media file path"),
+      modelId: z.enum(["scribe_v3", "scribe_v2", "scribe_v2_medical"]).optional(),
+      languageCode: z.string().optional().describe("Optional ISO 639-1/639-3 hint (e.g. ar, ara, en, eng)"),
+      secondaryLanguageCodes: z.array(z.string()).optional(),
+      diarize: z.boolean().optional(),
+      numSpeakers: z.number().int().min(1).max(32).optional(),
+      keyterms: z.array(z.string()).optional(),
+      noVerbatim: z.boolean().optional().describe("Remove filler words and false starts"),
+      tagAudioEvents: z.boolean().optional(),
+      maxWordsPerCaption: z.number().int().min(1).max(16).optional(),
+      maxCaptionDurationSec: z.number().min(0.5).max(10).optional(),
+      saveJsonPath: z.string().optional(),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await transcribeElevenlabsAudio(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    "elevenlabs_change_voice",
+    "Transform speaker voice in an audio or video clip while preserving pacing and emotion via ElevenLabs Voice Changer (speechToSpeech).",
+    {
+      projectDir: z.string().describe("Path to the video project directory"),
+      inputPath: z.string().describe("Clip filename or audio/video file path"),
+      voiceId: z.string().optional().describe("Target ElevenLabs voice ID (defaults to George)"),
+      modelId: z.enum(["eleven_multilingual_sts_v2", "eleven_english_sts_v2"]).optional(),
+      removeBackgroundNoise: z.boolean().optional(),
+      applyToVideo: z.boolean().optional().describe("When true and input is a video, mux revoiced audio into work/revoiced/<clip>.mp4"),
+      outputName: z.string().optional(),
+      outputPath: z.string().optional(),
+      outputVideoPath: z.string().optional(),
+    },
+    async ({ projectDir, ...opts }) => {
+      const result = await changeElevenlabsVoice(projectDir, opts);
+      return {
+        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
     "render_video",
     "Render the final video using Remotion (transitions, effects, captions, progressBar, ctaEndCard, SFX) + HyperFrames overlays into output/final.mp4.",
     {
@@ -539,6 +737,7 @@ export function createVieditMcpServer(): McpServer {
 }
 
 export async function startMcpServer(): Promise<void> {
+  loadElevenLabsEnv();
   const server = createVieditMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

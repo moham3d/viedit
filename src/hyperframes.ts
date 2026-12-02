@@ -55,7 +55,7 @@ export function buildStarterHyperframeHtml(
   </style>
 </head>
 <body data-fps="${fps}" data-duration="${durationSec}">
-  <div data-composition-id="${sceneId}" data-duration="${durationSec}" style="position:relative;width:${width}px;height:${height}px;">
+  <div data-composition-id="${sceneId}" data-width="${width}" data-height="${height}" data-duration="${durationSec}" style="position:relative;width:${width}px;height:${height}px;">
     <div class="card" data-start="0" data-duration="${durationSec}">
       ${sceneId}
     </div>
@@ -243,7 +243,7 @@ export function buildStickmanBrollHtml(
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 </head>
 <body data-fps="${fps}" data-duration="${durationSec}">
-  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}" data-motion-blur="on" data-motion-blur-shutter="180">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-width="${width}" data-height="${height}" data-duration="${durationSec}" data-motion-blur="on" data-motion-blur-shutter="180">
     <div class="broll-card" id="card" data-start="0" data-duration="${durationSec}">
       <div class="header">
         <div class="pill">${escapeHtml(options.title)}</div>
@@ -557,7 +557,7 @@ export function buildVfxOverlayHtml(
   </style>
 </head>
 <body data-fps="${fps}" data-duration="${durationSec}">
-  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-width="${width}" data-height="${height}" data-duration="${durationSec}">
     <div class="overlay-wrap" id="wrap" data-start="0" data-duration="${durationSec}">
       <svg id="vfx-target" viewBox="20 55 180 175" xmlns="http://www.w3.org/2000/svg">
         <circle cx="110" cy="142" r="78" fill="${effect === "holo-pixel" ? "rgba(56,189,248,0.18)" : "rgba(250,204,21,0.18)"}" stroke="${accent}" stroke-width="3.5" stroke-dasharray="12 7" />
@@ -872,7 +872,7 @@ export function buildMotionBrollHtml(
   </style>
 </head>
 <body data-fps="${fps}" data-duration="${durationSec}">
-  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-duration="${durationSec}">
+  <div class="comp" data-composition-id="${escapeHtml(sceneId)}" data-width="${width}" data-height="${height}" data-duration="${durationSec}">
     <div class="card" id="card" data-start="0" data-duration="${durationSec}">
       ${bodyMarkup}
     </div>
@@ -977,7 +977,11 @@ function resolveHyperframesBinary(): { bin: string; baseArgs: string[] } {
 export async function renderHyperframeScene(
   projectDir: string,
   sceneId: string,
-  options?: { htmlPath?: string }
+  options?: {
+    htmlPath?: string;
+    format?: "webm" | "mp4";
+    vp9CpuUsed?: number;
+  }
 ): Promise<{ outputPath: string; sceneDir: string }> {
   const paths = resolveProjectPaths(projectDir);
   const sceneDir = path.join(paths.hyperframesDir, sceneId);
@@ -999,12 +1003,17 @@ export async function renderHyperframeScene(
     await scaffoldHyperframeScene(projectDir, sceneId);
   }
 
-  const outputPath = path.join(paths.overlaysDir, `${sceneId}.webm`);
+  const format = options?.format ?? "webm";
+  const outputPath = path.join(paths.overlaysDir, `${sceneId}.${format}`);
   const { bin, baseArgs } = resolveHyperframesBinary();
+  const extraArgs =
+    format === "webm"
+      ? ["--vp9-cpu-used", String(options?.vp9CpuUsed ?? 4)]
+      : [];
 
   const res = await runBinary(
     bin,
-    [...baseArgs, "render", "--format", "webm", "--output", outputPath],
+    [...baseArgs, "render", "--format", format, ...extraArgs, "--output", outputPath],
     sceneDir
   );
 

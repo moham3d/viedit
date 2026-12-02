@@ -338,6 +338,33 @@ export async function renderProject(
     }
   });
 
+  let voiceoverConfig: {
+    url?: string;
+    key?: string;
+    startSec: number;
+    volume: number;
+  } | null = null;
+  if (plan.voiceover) {
+    const resolvedVo = resolveSfxSource(plan.voiceover.asset, paths.rootDir);
+    if (!resolvedVo) {
+      throw new Error(`Voiceover track not found: ${plan.voiceover.asset}`);
+    }
+    if (resolvedVo.kind === "file") {
+      sfxFileMap.voiceover_track = resolvedVo.path;
+      voiceoverConfig = {
+        key: "voiceover_track",
+        startSec: plan.voiceover.startSec,
+        volume: plan.voiceover.volume,
+      };
+    } else {
+      voiceoverConfig = {
+        url: resolvedVo.url,
+        startSec: plan.voiceover.startSec,
+        volume: plan.voiceover.volume,
+      };
+    }
+  }
+
   let audioTrackConfig: {
     url?: string;
     key?: string;
@@ -391,6 +418,15 @@ export async function renderProject(
       atSec: s.atSec,
       volume: s.volume,
     })),
+    resolvedVoiceover: voiceoverConfig
+      ? {
+          url: voiceoverConfig.key
+            ? sfxServer.urlMap[voiceoverConfig.key]
+            : voiceoverConfig.url!,
+          startSec: voiceoverConfig.startSec,
+          volume: voiceoverConfig.volume,
+        }
+      : null,
     resolvedAudioTrack: audioTrackConfig
       ? {
           url: audioTrackConfig.key

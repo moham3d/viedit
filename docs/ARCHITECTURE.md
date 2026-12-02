@@ -38,6 +38,7 @@ my_video_project/
 ├── IMG_001.MP4             # Raw takes can live in root or clips/
 ├── clips/                  # Optional dedicated raw takes directory
 ├── brolls/                 # Optional B-roll videos & images
+├── audio/                  # Optional project-local audio / TTS voiceovers / music (.mp3 / .wav)
 ├── sfx/                    # Optional project-local SFX (.wav / .mp3)
 ├── script_resources.txt    # Optional script / notes
 ├── work/
@@ -73,7 +74,8 @@ my_video_project/
 | `captionStyle` | `CaptionStyle` | *(optional)* | Font, animation, position, size, colors |
 | `sfx` | `SfxEvent[]` | `[]` | Manual SFX events (`asset`, `atSec`, `volume`) |
 | `autoSfx` | `AutoSfx` | *(optional)* | Automatic SFX on hook in/out and B-roll in |
-| `audioTrack` | `AudioTrack` | *(optional)* | Optional full voiceover/music bed (`asset`, `startSec`, `volume`) |
+| `voiceover` | `VoiceoverTrack` | *(optional)* | Optional spoken voiceover track (`asset`, `startSec`, `volume`, `durationSec`) |
+| `audioTrack` | `AudioTrack` | *(optional)* | Optional background music bed (`asset`, `startSec`, `volume`, `duckDuringSpeech`, `duckVolume`) |
 | `qrUrl` | `string` (URI) | *(optional)* | Optional QR reference URL |
 
 ### `cuts` Item (`TakeCutSchema`)
@@ -161,6 +163,13 @@ Implemented in `src/ffmpeg.ts` and called by `prepareHybridPack()` in `src/proje
 | `render_motion_copy_scene` | Generate and render Motion-Copy scenes (`whip-blur`, `morph-orbit`, `node-journey`, `blobs-reveal`, `glass-card`, `word-bars`, `liquid-shape`, `scramble-title`, `end-card`, `manifesto-reel`) |
 | `verify_cuts` | Render `work/thumbs/verify_cuts.jpg` (`[START \| ZOOM \| END]` per cut) and check duration, subject visibility, and retake clusters |
 | `save_edit_plan` | Validate, enforce strict cut verification (`performanceConfirmed` / `cutsVerified`) when raw clips exist, and save `EditPlan` JSON to `work/edit_plan.json` |
+| `elevenlabs_list_voices` | List available ElevenLabs voices (`premade`, `cloned`, or search) |
+| `elevenlabs_generate_voiceover` | Generate TTS voiceover (`eleven_v4`) into `audio/<name>.mp3` |
+| `elevenlabs_generate_sfx` | Generate custom sound effects (`eleven_text_to_sound_v3`) into `sfx/<name>.mp3` |
+| `elevenlabs_generate_music` | Generate instrumental/vocal music (`music_v2_5`) into `audio/<name>.mp3` |
+| `elevenlabs_isolate_voice` | Isolate speech and remove background noise from audio/video clips |
+| `elevenlabs_transcribe_audio` | Transcribe audio/video via Scribe (`scribe_v3`) into word-timed `captions[]` |
+| `elevenlabs_change_voice` | Transform speaker voice in audio/video via Voice Changer (`speechToSpeech`) |
 | `render_video` | Render `output/final.mp4` using Remotion (`TransitionSeries`, effects, camera motion, captions, finishing kit) + transparent WebM overlays + SFX |
 
 ---

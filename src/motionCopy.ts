@@ -261,7 +261,7 @@ function wrapMotionHtml(params: {
   </style>
 </head>
 <body data-fps="${params.fps}" data-duration="${params.durationSec}">
-  <div class="comp" data-composition-id="${escapeHtml(params.sceneId)}" data-duration="${params.durationSec}" ${mbAttr}>
+  <div class="comp" data-composition-id="${escapeHtml(params.sceneId)}" data-width="${params.width}" data-height="${params.height}" data-duration="${params.durationSec}" ${mbAttr}>
     ${params.bodyHtml}
   </div>
   <script>

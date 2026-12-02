@@ -47,6 +47,7 @@ export const RemotionRoot: React.FC = () => {
           resolvedBrolls: {},
           resolvedHyperframes: {},
           resolvedSfx: [],
+          resolvedVoiceover: null,
           fontUrls: {},
         } satisfies VieditCompositionProps
       }

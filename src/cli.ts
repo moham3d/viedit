@@ -2,6 +2,17 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import {
+  changeElevenlabsVoice,
+  generateElevenlabsMusic,
+  generateElevenlabsSfx,
+  generateElevenlabsVoiceover,
+  isolateElevenlabsVoice,
+  listElevenlabsVoices,
+  loadElevenLabsEnv,
+  POPULAR_ELEVENLABS_VOICES,
+  transcribeElevenlabsAudio,
+} from "./elevenlabs.js";
 import { extractFrameSheet } from "./ffmpeg.js";
 import {
   buildMotionBrollHtml,
@@ -368,6 +379,7 @@ program
           captionPresets: CaptionPresetSchema.options,
           captionAnimations: CaptionAnimationSchema.options,
           remotionSfx: Object.keys(REMOTION_SFX_PRESETS).map((k) => `remotion:${k}`),
+          elevenlabsVoices: POPULAR_ELEVENLABS_VOICES,
           motionCopyMoves: MOTION_COPY_MOVES.map((m) => m.id),
         },
         null,
@@ -426,12 +438,240 @@ program
   });
 
 program
+  .command("elevenlabs-voices")
+  .description("List available ElevenLabs voices for voiceover and voice changing")
+  .option("--project <dir>", "Optional project directory for .env")
+  .option("--search <query>", "Search voice name/description")
+  .option("--category <cat>", "Filter category (premade, cloned, generated)")
+  .option("--limit <n>", "Page size", "30")
+  .action(
+    async (opts: {
+      project?: string;
+      search?: string;
+      category?: string;
+      limit: string;
+    }) => {
+      const res = await listElevenlabsVoices(opts.project, {
+        search: opts.search,
+        category: opts.category,
+        pageSize: Number(opts.limit) || 30,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-tts <projectDir>")
+  .description("Generate ElevenLabs voiceover MP3 into <projectDir>/audio/")
+  .requiredOption("--text <text>", "Text to convert to speech")
+  .option("--voice <id>", "ElevenLabs voice ID")
+  .option("--model <id>", "Model ID", "eleven_v4")
+  .option("--lang <code>", "ISO 639-1 language code (e.g. ar, en)")
+  .option("--stability <n>", "Voice stability (0-1)")
+  .option("--similarity <n>", "Similarity boost (0-1)")
+  .option("--name <filename>", "Output filename inside audio/", "voiceover.mp3")
+  .option("--out <path>", "Explicit output file path")
+  .action(
+    async (
+      projectDir: string,
+      opts: {
+        text: string;
+        voice?: string;
+        model: string;
+        lang?: string;
+        stability?: string;
+        similarity?: string;
+        name: string;
+        out?: string;
+      }
+    ) => {
+      const res = await generateElevenlabsVoiceover(projectDir, {
+        text: opts.text,
+        voiceId: opts.voice,
+        modelId: opts.model,
+        languageCode: opts.lang,
+        stability: opts.stability !== undefined ? Number(opts.stability) : undefined,
+        similarityBoost:
+          opts.similarity !== undefined ? Number(opts.similarity) : undefined,
+        outputName: opts.name,
+        outputPath: opts.out,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-sfx <projectDir>")
+  .description("Generate ElevenLabs sound effect MP3 into <projectDir>/sfx/")
+  .requiredOption("--text <prompt>", "Sound effect prompt")
+  .option("--duration <sec>", "Duration in seconds (0.5-30)")
+  .option("--influence <n>", "Prompt influence (0-1)")
+  .option("--loop", "Loop seamlessly", false)
+  .option("--model <id>", "Model ID", "eleven_text_to_sound_v3")
+  .option("--name <filename>", "Output filename inside sfx/")
+  .option("--out <path>", "Explicit output file path")
+  .action(
+    async (
+      projectDir: string,
+      opts: {
+        text: string;
+        duration?: string;
+        influence?: string;
+        loop: boolean;
+        model: "eleven_text_to_sound_v3" | "eleven_text_to_sound_v2";
+        name?: string;
+        out?: string;
+      }
+    ) => {
+      const res = await generateElevenlabsSfx(projectDir, {
+        text: opts.text,
+        durationSeconds:
+          opts.duration !== undefined ? Number(opts.duration) : undefined,
+        promptInfluence:
+          opts.influence !== undefined ? Number(opts.influence) : undefined,
+        loop: opts.loop,
+        modelId: opts.model,
+        outputName: opts.name,
+        outputPath: opts.out,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-music <projectDir>")
+  .description("Generate ElevenLabs background music MP3 into <projectDir>/audio/")
+  .requiredOption("--prompt <prompt>", "Music prompt")
+  .option("--length-ms <ms>", "Music duration in milliseconds (3000-600000)")
+  .option("--vocals", "Allow vocals instead of forcing instrumental", false)
+  .option("--model <id>", "Model ID", "music_v2_5")
+  .option("--name <filename>", "Output filename inside audio/", "music.mp3")
+  .option("--out <path>", "Explicit output file path")
+  .action(
+    async (
+      projectDir: string,
+      opts: {
+        prompt: string;
+        lengthMs?: string;
+        vocals: boolean;
+        model: "music_v2_5" | "music_v2" | "music_v1";
+        name: string;
+        out?: string;
+      }
+    ) => {
+      const res = await generateElevenlabsMusic(projectDir, {
+        prompt: opts.prompt,
+        musicLengthMs:
+          opts.lengthMs !== undefined ? Number(opts.lengthMs) : undefined,
+        forceInstrumental: !opts.vocals,
+        modelId: opts.model,
+        outputName: opts.name,
+        outputPath: opts.out,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-isolate <projectDir> <inputPath>")
+  .description("Isolate speech and strip background noise using ElevenLabs Voice Isolator")
+  .option("--apply-to-video", "Mux isolated audio back onto video in work/isolated/", false)
+  .option("--out <path>", "Explicit audio output path")
+  .option("--out-video <path>", "Explicit remuxed video output path")
+  .action(
+    async (
+      projectDir: string,
+      inputPath: string,
+      opts: { applyToVideo: boolean; out?: string; outVideo?: string }
+    ) => {
+      const res = await isolateElevenlabsVoice(projectDir, {
+        inputPath,
+        applyToVideo: opts.applyToVideo,
+        outputPath: opts.out,
+        outputVideoPath: opts.outVideo,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-stt <projectDir> <inputPath>")
+  .description("Transcribe audio/video with ElevenLabs Scribe into word-timed captions[] JSON")
+  .option("--lang <code>", "Language hint (e.g. ar, ara, en, eng)")
+  .option("--diarize", "Enable speaker diarization", false)
+  .option("--no-verbatim", "Strip filler words and false starts", false)
+  .option("--model <id>", "Scribe model ID", "scribe_v3")
+  .option("--max-words <n>", "Max words per caption segment", "6")
+  .option("--out <jsonPath>", "Explicit transcript JSON output path")
+  .action(
+    async (
+      projectDir: string,
+      inputPath: string,
+      opts: {
+        lang?: string;
+        diarize: boolean;
+        verbatim: boolean;
+        model: "scribe_v3" | "scribe_v2" | "scribe_v2_medical";
+        maxWords: string;
+        out?: string;
+      }
+    ) => {
+      const res = await transcribeElevenlabsAudio(projectDir, {
+        inputPath,
+        languageCode: opts.lang,
+        diarize: opts.diarize,
+        noVerbatim: !opts.verbatim,
+        modelId: opts.model,
+        maxWordsPerCaption: Number(opts.maxWords) || 6,
+        saveJsonPath: opts.out,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
+  .command("elevenlabs-voice-change <projectDir> <inputPath>")
+  .description("Transform speaker voice in audio/video with ElevenLabs Voice Changer")
+  .option("--voice <id>", "Target ElevenLabs voice ID")
+  .option("--clean-noise", "Remove background noise before conversion", false)
+  .option("--apply-to-video", "Mux converted audio back onto video in work/revoiced/", false)
+  .option("--name <filename>", "Output filename inside audio/")
+  .option("--out <path>", "Explicit audio output path")
+  .option("--out-video <path>", "Explicit remuxed video output path")
+  .action(
+    async (
+      projectDir: string,
+      inputPath: string,
+      opts: {
+        voice?: string;
+        cleanNoise: boolean;
+        applyToVideo: boolean;
+        name?: string;
+        out?: string;
+        outVideo?: string;
+      }
+    ) => {
+      const res = await changeElevenlabsVoice(projectDir, {
+        inputPath,
+        voiceId: opts.voice,
+        removeBackgroundNoise: opts.cleanNoise,
+        applyToVideo: opts.applyToVideo,
+        outputName: opts.name,
+        outputPath: opts.out,
+        outputVideoPath: opts.outVideo,
+      });
+      console.log(JSON.stringify(res, null, 2));
+    }
+  );
+
+program
   .command("mcp")
   .description("Start the Viedit MCP stdio server")
   .action(async () => {
     await startMcpServer();
   });
 
+loadElevenLabsEnv();
 program.parseAsync(process.argv).catch((err: unknown) => {
   const message = err instanceof Error ? err.message : String(err);
   console.error(`Error: ${message}`);
