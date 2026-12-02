@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, selectComposition } from "@remotion/renderer";
 import * as remotionSfx from "@remotion/sfx";
-import { normalizeClipAudio } from "./ffmpeg.js";
+import { detectGpuRenderSupport, normalizeClipAudio } from "./ffmpeg.js";
 import { renderHyperframeScene } from "./hyperframes.js";
 import { loadEditPlan, resolveProjectPaths } from "./project.js";
 import { computeCutTimeline } from "./remotion/timeline.js";
@@ -442,6 +442,8 @@ export async function renderProject(
   };
 
   const browserExecutable = resolveBrowserExecutable();
+  const gpu = detectGpuRenderSupport();
+  const chromiumOptions = gpu.hasGpu ? { gl: "angle" as const } : undefined;
 
   try {
     const composition = await selectComposition({
@@ -449,6 +451,7 @@ export async function renderProject(
       id: "VieditMain",
       inputProps,
       browserExecutable,
+      ...(chromiumOptions ? { chromiumOptions } : {}),
     });
 
     const outputPath = options?.outputPath
@@ -462,6 +465,10 @@ export async function renderProject(
       outputLocation: outputPath,
       inputProps,
       browserExecutable,
+      ...(chromiumOptions ? { chromiumOptions } : {}),
+      ...(gpu.hasNvenc
+        ? { hardwareAcceleration: "if-possible" as const }
+        : {}),
       onProgress: ({ progress }) => {
         options?.onProgress?.(progress);
       },

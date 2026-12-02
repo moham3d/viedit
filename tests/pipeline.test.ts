@@ -10,6 +10,7 @@ import {
 } from "../src/elevenlabs.js";
 import {
   classifySpeechSegments,
+  detectGpuRenderSupport,
   mergeOverlappingSegments,
   parseFps,
   parseSilenceDetectOutput,
@@ -406,5 +407,27 @@ describe("Viedit core pipeline", () => {
     const tl = computeCutTimeline(scratchVoPlan);
     expect(tl.speechIntervals.length).toBe(2);
     expect(tl.totalFrames).toBe(135);
+  });
+
+  it("auto-detects GPU/NVENC first and falls back to CPU defaults when VIEDIT_GPU=0", () => {
+    const prev = process.env.VIEDIT_GPU;
+    try {
+      process.env.VIEDIT_GPU = "0";
+      const cpu = detectGpuRenderSupport(true);
+      expect(cpu.hasGpu).toBe(false);
+      expect(cpu.hasNvenc).toBe(false);
+      expect(cpu.binariesDirectory).toBeNull();
+
+      delete process.env.VIEDIT_GPU;
+      const auto = detectGpuRenderSupport(true);
+      expect(typeof auto.hasGpu).toBe("boolean");
+      expect(typeof auto.hasNvenc).toBe("boolean");
+      if (auto.hasNvenc) {
+        expect(auto.binariesDirectory).toBeTruthy();
+      }
+    } finally {
+      if (prev === undefined) delete process.env.VIEDIT_GPU;
+      else process.env.VIEDIT_GPU = prev;
+    }
   });
 });

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import ffmpegStatic from "ffmpeg-static";
@@ -11,9 +11,119 @@ export interface ExecResult {
   stderr: string;
 }
 
+export interface GpuRenderSupport {
+  hasGpu: boolean;
+  hasNvenc: boolean;
+  systemFfmpegPath: string | null;
+  systemFfprobePath: string | null;
+  binariesDirectory: string | null;
+}
+
+let cachedGpuSupport: GpuRenderSupport | null = null;
+
+function findExecutableOnPath(name: string): string | null {
+  const exe = process.platform === "win32" ? `${name}.exe` : name;
+  const pathDirs = (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, exe);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  if (process.platform !== "win32") {
+    const usrBin = path.join("/usr/bin", exe);
+    if (fs.existsSync(usrBin)) return usrBin;
+  }
+  return null;
+}
+
+function checkNvidiaGpu(): boolean {
+  try {
+    execFileSync("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"], {
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkFfmpegNvenc(ffmpegBin: string): boolean {
+  try {
+    const out = execFileSync(ffmpegBin, ["-hide_banner", "-encoders"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+      windowsHide: true,
+    });
+    return /\bh264_nvenc\b/.test(out);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Detects whether a hardware GPU (and NVENC-capable FFmpeg) is available.
+ * Set VIEDIT_GPU=0|false|off|disable to force the CPU fallback path.
+ */
+export function detectGpuRenderSupport(forceRefresh = false): GpuRenderSupport {
+  const disabled = /^(0|false|off|disable)$/i.test(
+    process.env.VIEDIT_GPU?.trim() ?? ""
+  );
+  if (disabled) {
+    return {
+      hasGpu: false,
+      hasNvenc: false,
+      systemFfmpegPath: null,
+      systemFfprobePath: null,
+      binariesDirectory: null,
+    };
+  }
+  if (cachedGpuSupport && !forceRefresh) return cachedGpuSupport;
+
+  const hasGpu = checkNvidiaGpu();
+  const envFfmpeg = process.env.VIEDIT_FFMPEG_PATH?.trim();
+  const candidateFfmpeg =
+    envFfmpeg && fs.existsSync(envFfmpeg)
+      ? envFfmpeg
+      : findExecutableOnPath("ffmpeg");
+  const hasNvenc = Boolean(
+    hasGpu && candidateFfmpeg && checkFfmpegNvenc(candidateFfmpeg)
+  );
+
+  let binariesDirectory: string | null = null;
+  let systemFfprobePath: string | null = null;
+  if (hasNvenc && candidateFfmpeg) {
+    const dir = path.dirname(candidateFfmpeg);
+    const probeExe = path.join(
+      dir,
+      process.platform === "win32" ? "ffprobe.exe" : "ffprobe"
+    );
+    if (fs.existsSync(probeExe)) {
+      systemFfprobePath = probeExe;
+      binariesDirectory = dir;
+    } else {
+      systemFfprobePath = findExecutableOnPath("ffprobe");
+    }
+  }
+
+  cachedGpuSupport = {
+    hasGpu,
+    hasNvenc,
+    systemFfmpegPath: hasNvenc ? candidateFfmpeg : null,
+    systemFfprobePath: hasNvenc ? systemFfprobePath : null,
+    binariesDirectory,
+  };
+  return cachedGpuSupport;
+}
+
 export function resolveFfmpegPath(): string {
   const envPath = process.env.VIEDIT_FFMPEG_PATH?.trim();
   if (envPath && fs.existsSync(envPath)) return envPath;
+  const gpu = detectGpuRenderSupport();
+  if (gpu.hasNvenc && gpu.systemFfmpegPath) {
+    return gpu.systemFfmpegPath;
+  }
   if (typeof ffmpegStatic === "string" && fs.existsSync(ffmpegStatic)) {
     return ffmpegStatic;
   }
@@ -23,6 +133,10 @@ export function resolveFfmpegPath(): string {
 export function resolveFfprobePath(): string {
   const envPath = process.env.VIEDIT_FFPROBE_PATH?.trim();
   if (envPath && fs.existsSync(envPath)) return envPath;
+  const gpu = detectGpuRenderSupport();
+  if (gpu.hasNvenc && gpu.systemFfprobePath) {
+    return gpu.systemFfprobePath;
+  }
   if (ffprobeStatic?.path && fs.existsSync(ffprobeStatic.path)) {
     return ffprobeStatic.path;
   }
